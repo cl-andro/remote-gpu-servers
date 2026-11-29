@@ -150,17 +150,25 @@ case "$CMD" in
     rm -f "$URL_FILE" "$STOP_URL_FILE"
     echo "waiting for the tunnel URL (first run downloads the model) ..."
     URL=""
+    BAD_RUNS=0
     for i in $(seq 1 "${UP_WAIT_TRIES:-90}"); do
       URL="$(extract_url "$KERNEL" || true)"
       [[ -n "$URL" ]] && break
 
-      # Check if kernel failed or was cancelled on Kaggle (ignore transitional CANCEL_ACKNOWLEDGED)
+      # Check if kernel failed or was cancelled on Kaggle (ignore transitional CANCEL_ACKNOWLEDGED).
+      # Kaggle keeps reporting the PREVIOUS run's outcome for a short while after a new
+      # version is pushed, so require the failure state to repeat before giving up.
       K_STATUS="$(kaggle kernels status "$KERNEL" 2>/dev/null | tail -1 || true)"
       if [[ "$K_STATUS" =~ [Ee][Rr][Rr][Oo][Rr] || "$K_STATUS" =~ \.CANCELL?ED ]]; then
-        echo -e "\nKernel failed on Kaggle: $K_STATUS" >&2
-        echo "Showing error from kernel log:" >&2
-        kaggle kernels output "$KERNEL" 2>/dev/null | tail -n 30 >&2 || true
-        exit 1
+        BAD_RUNS=$((BAD_RUNS + 1))
+        if (( BAD_RUNS >= 3 )); then
+          echo -e "\nKernel failed on Kaggle: $K_STATUS" >&2
+          echo "Showing error from kernel log:" >&2
+          kaggle kernels output "$KERNEL" 2>/dev/null | tail -n 30 >&2 || true
+          exit 1
+        fi
+      else
+        BAD_RUNS=0
       fi
 
       sleep "${UP_POLL_SECONDS:-20}"
@@ -173,6 +181,7 @@ case "$CMD" in
     ;;
   url)
     URL=""
+    BAD_RUNS=0
     RETRIES="${URL_RETRIES:-3}"
     for i in $(seq 1 "$RETRIES"); do
       URL="$(extract_url "$KERNEL" || true)"

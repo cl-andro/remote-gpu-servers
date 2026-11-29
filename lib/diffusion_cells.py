@@ -280,12 +280,17 @@ DIFF_BIN_DIR = os.path.dirname(SERVER_BIN)
 
 # Block-diffusion uses a fixed 256-token canvas; the context just needs room for
 # prompt + a few canvases. P2P disabled: no NVLink on Kaggle dual-T4.
+# NOTE: no --jinja here. The fork registers it only for
+# {SERVER, COMPLETION, CLI, MTMD}, and this binary parses with
+# LLAMA_EXAMPLE_DIFFUSION, so it would abort with "invalid argument".
+# It does not need it: common_chat_templates_init() reads the GGUF's own chat
+# template and renders it with Minja regardless.
 env = os.environ.copy()
 env.pop("GGML_CUDA_P2P", None)
 env["NCCL_P2P_DISABLE"] = "1"
 env["GGML_CUDA_DISABLE_GRAPHS"] = "1"
 
-cmd = [SERVER_BIN, "-m", MODEL_PATH, "--jinja", "-ngl", str(NGL),
+cmd = [SERVER_BIN, "-m", MODEL_PATH, "-ngl", str(NGL),
        "-c", str(CTX), "--host", "127.0.0.1", "--port", str(LLAMA_TARGET_PORT),
        "--diffusion-steps", str(DIFF_STEPS), "--metrics", "--slots"]
 
