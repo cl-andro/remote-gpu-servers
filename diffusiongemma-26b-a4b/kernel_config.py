@@ -38,7 +38,12 @@ CFG = {
     "__CTX__": "16384",
     "__NGL__": "99",
     "__SPLIT_MODE__": "layer",
-    "__EXTRA_ARGS__": "",
+    # --no-diffusion-gpu-sampling: the fork's ggml_cuda_diffusion_sample_topk()
+    # kernel aborts with "an illegal memory access" on sm75 (device 1, during
+    # the stop-state D2H copy). The host path in the same binary is the
+    # reference implementation and produces the same canvas; it is slower
+    # (CPU top-k over 262k vocab x 256 positions x 48 steps).
+    "__EXTRA_ARGS__": "--no-diffusion-gpu-sampling",
     "__FLASH_ATTN__": "off",
 
     # --- networking ---

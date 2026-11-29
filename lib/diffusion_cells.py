@@ -105,6 +105,9 @@ if not find_server():
                     break
             except Exception as _e:
                 print("cache adoption skipped:", _e, flush=True)
+
+# Only build when the cache did not give us a working server.
+if not find_server():
     if not os.path.isfile(os.path.join(SRC, "CMakeLists.txt")):
         cloned = False
         # Preferred: shallow clone of the fork's branch.
