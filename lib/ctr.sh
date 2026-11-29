@@ -44,8 +44,26 @@ MODEL_ALIAS="$(python3 -c 'import sys;sys.path.insert(0,sys.argv[1]);import kern
 MODEL_TYPE="$(python3 -c 'import sys;sys.path.insert(0,sys.argv[1]);import kernel_config as k;print(k.CFG.get("__MODEL_TYPE__","llm"))' \
           "$PROJECT" 2>/dev/null || echo llm)"
 CLIENT="$ROOT/lib/cluster.py"
-URL_FILE="$PROJECT/url.txt"
-STOP_URL_FILE="$PROJECT/stop_url.txt"
+
+# Account-specific URL files (supports multi-account pool)
+ACTIVE_ACCOUNT_IDX="$(cat "$ROOT/.active_account" 2>/dev/null || echo 1)"
+URL_FILE_ACCOUNT="$PROJECT/url${ACTIVE_ACCOUNT_IDX}.txt"
+STOP_URL_FILE_ACCOUNT="$PROJECT/stop_url${ACTIVE_ACCOUNT_IDX}.txt"
+# Fall back to legacy files for backwards compatibility
+URL_FILE_LEGACY="$PROJECT/url.txt"
+STOP_URL_FILE_LEGACY="$PROJECT/stop_url.txt"
+
+# Use account-specific file if it exists, otherwise fall back to legacy
+if [[ -f "$URL_FILE_ACCOUNT" ]]; then
+    URL_FILE="$URL_FILE_ACCOUNT"
+else
+    URL_FILE="$URL_FILE_LEGACY"
+fi
+if [[ -f "$STOP_URL_FILE_ACCOUNT" ]]; then
+    STOP_URL_FILE="$STOP_URL_FILE_ACCOUNT"
+else
+    STOP_URL_FILE="$STOP_URL_FILE_LEGACY"
+fi
 
 if [[ -f "$ENV_FILE" ]]; then
   while IFS= read -r line || [[ -n "$line" ]]; do
@@ -121,12 +139,14 @@ extract_stop_url() {
 case "$CMD" in
   push)
     python3 "$ROOT/lib/make_kernel.py" "$PROJECT"
-    ( cd "$PROJECT" && kaggle kernels push -p . )
+    KERNEL_TITLE="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["title"])' "$PROJECT/kernel-metadata.json" 2>/dev/null || basename "$PROJECT")"
+    python3 "$ROOT/lib/account_pool.py" push "$PROJECT" "$KERNEL_TITLE"
     rm -f "$URL_FILE" "$STOP_URL_FILE"
     ;;
   up)
     python3 "$ROOT/lib/make_kernel.py" "$PROJECT"
-    ( cd "$PROJECT" && kaggle kernels push -p . )
+    KERNEL_TITLE="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["title"])' "$PROJECT/kernel-metadata.json" 2>/dev/null || basename "$PROJECT")"
+    python3 "$ROOT/lib/account_pool.py" push "$PROJECT" "$KERNEL_TITLE"
     rm -f "$URL_FILE" "$STOP_URL_FILE"
     echo "waiting for the tunnel URL (first run downloads the model) ..."
     URL=""

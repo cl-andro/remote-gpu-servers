@@ -14,8 +14,8 @@ CFG = {
     "__MODEL_SIZE_GB__": "18.90",
     "__MODEL_ALIAS__": "nemotron-3.5-lightning,nemotron-3.5-lightning-30b,nemotron-3.5,nemotron-3.5-30b",
 
-    # --- llama.cpp (b12360+ required for the nemotron_h_moe architecture) ---
-    "__LLAMA_BUILD__": "b12360",
+    # --- llama.cpp (b12676+ required for nemotron_h_moe architecture) ---
+    "__LLAMA_BUILD__": "b12676",
 
     # --- runtime ---
     # 6 attention layers + 26 Mamba-2 layers, so the KV/SSM cache is tiny and
@@ -23,7 +23,7 @@ CFG = {
     "__CTX__": "32768",
     "__NGL__": "99",
     "__SPLIT_MODE__": "layer",
-    "__EXTRA_ARGS__": "-b 512 -ub 512",
+    "__EXTRA_ARGS__": "-b 512 -ub 512 --tensor-split 1,1",
     "__FLASH_ATTN__": "off",
 
     # --- networking ---

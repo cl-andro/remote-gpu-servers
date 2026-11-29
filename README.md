@@ -71,11 +71,13 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | [`qwen2.5-vl-7b/`](qwen2.5-vl-7b/) | Qwen2.5-VL-7B-Instruct | 7B + mmproj F16 | 5.6 GB | 32k | Scanned documents, OCR, charts & screen grounding |
 | [`minicpm-v-2_6/`](minicpm-v-2_6/) | MiniCPM-V-2.6 | 8B + mmproj F16 | 5.3 GB | 32k | High-res table extraction & multi-image comparison |
 | [`muse-glimmer-30b/`](muse-glimmer-30b/) | Muse-Glimmer-30B | Dense 30B + vision + draft | 19.8 GB | 65k | Dense multimodal reasoning + speculative decoding |
+| [`wepocket-1.0-4b/`](wepocket-1.0-4b/) | WePocketModel-1.0-4B (Tencent WeChat AI) | Dense 4.2B hybrid (SSM+full attn) + CLIP vision tower (Q4_K_M) | 3.1 GB | 131k (256k native) | 📱 One model, three tasks: image Q&A/OCR, 2048-d multimodal embeddings (MRL) & structured decisions |
 
 ### 🛠️ Agentic Tool-Use & Long Context
 | Project | Model | Type | Size | Context | Best for |
 | --- | --- | --- | --- | --- | --- |
 | [`ternary-bonsai-2.5-27b/`](ternary-bonsai-2.5-27b/) | Ternary-Bonsai-2.5-27B (Prism ML) | Ternary 27B (Q2_0) | 7.5 GB | 131k | 🏆 FP16-level agentic tool calling (77.2), 90% FP16 coding, 1.76 bits/w |
+| [`ternary-bonsai-2.5-27b-uncensored/`](ternary-bonsai-2.5-27b-uncensored/) | Ternary-Bonsai-2.5-27B Uncensored (AtomicChat) | Ternary 27B (PTQ1_0) | 6.0 GB | 131k | 🔓 Uncensored variant, same ternary efficiency, 81.2% MMLU |
 | [`gemma-4-31b-heretic/`](gemma-4-31b-heretic/) | Gemma 4 31B Heretic (coder3101) | Dense 31B (i1-Q4_K_M) + vision | 19.4 GB | 131k | 🔓 Uncensored, i1 quants, vision, reasoning modes |
 | [`qwen3.8-40b-heretic/`](qwen3.8-40b-heretic/) | Qwen 3.8 40B Heretic (DavidAU) | Dense 40B (i1-Q3_K_S) + vision | 18.1 GB | 131k | 🔓 Uncensored, 27 reasoning modes, creative writing |
 | [`ripple-65b-abliterated/`](ripple-65b-abliterated/) | Ripple 65B Abliterated (OrcaRouter) | Dense 65B (Mix-3bit) | 24.0 GB | 131k | 🔓 Abliterated, mixed-precision, agentic coding |
@@ -83,6 +85,8 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | [`gpt-oss-20b/`](gpt-oss-20b/) | gpt-oss-20b | MoE 21B / 3.6B active | 12.1 GB | 65k | Lightweight MoE agentic loop, low memory footprint |
 | [`nemotron-3.5-lightning-30b/`](nemotron-3.5-lightning-30b/) | Nemotron-3.5-Lightning-30B-A3B (NVIDIA) | Mamba-2 + MoE 30B / 3B active (Q4_0) | 18.9 GB | 32k (1M native) | ⚡ Fast hybrid MoE: reasoning, tool use & long context |
 | [`mistral-nemo-12b/`](mistral-nemo-12b/) | Mistral-Nemo-Instruct | Dense 12.2B (Q4_K_M) | 7.0 GB | 65k | 128k long-doc synthesis & Tekken multilingual tokenizer |
+| [`diffusiongemma-26b-a4b/`](diffusiongemma-26b-a4b/) | DiffusionGemma-26B-A4B (Google) | Diffusion MoE 26B / 3.8B active (Q4_K_M) | 16.8 GB | 16k (256k native) | ⚡ Block diffusion: 256-token canvas denoised 48 steps (llama.cpp fork build), MoE efficiency |
+| [`qwen3.6-35b-a3b/`](qwen3.6-35b-a3b/) | Qwen3.6-35B-A3B (Alibaba) | MoE 35B / 3B active + vision (UD-Q3_K_M) | 17.5 GB | 131k (256k native) | 🏆 Newest Qwen MoE, vision, tool calling, agentic workflows |
 
 > Adding another model is a folder with a `kernel_config.py`, a
 > `kernel-metadata.json`, and a `ctr.sh` wrapper — copy any project folder and
@@ -144,6 +148,30 @@ Any other OpenAI-compatible client works too — point it at `"$(cat
 
 Nothing heavy ever touches your machine.
 
+### Block-diffusion runtime (DiffusionGemma)
+
+`diffusiongemma-26b-a4b/` is the one model upstream llama.cpp **cannot** load: its
+GGUF reports the architecture `diffusion-gemma`, which only exists in an open PR
+(ggml-org/llama.cpp#24427). That project therefore runs a different cell set
+(`lib/diffusion_cells.py`) which:
+
+1. **clones the fork** (`lnigam/llama.cpp`, branch `nvidia-diffusion-gemma`,
+   pinned commit `dd0cf04`) and builds it with CUDA for sm75 (dual T4);
+2. serves **`llama-diffusion-gemma-server`** — the same fork's
+   OpenAI-compatible server, exposing `/v1/chat/completions`, `/v1/completions`,
+   `/v1/models`, `/health`, `/props`, `/metrics`, `/slots`;
+3. keeps the **same two cloudflared tunnels, same stop/control flow and same
+   `bin/cluster` commands** as every other project.
+
+Generation is not autoregressive: each request denoises a fixed 256-token canvas
+(48 steps by default, `__DIFF_STEPS__`) against the cached prompt prefix, so
+`__CTX__` only has to cover the prompt plus a few canvases. `--diffusion-canvas`
+does **not** exist on any llama.cpp build — canvas width is fixed at 256.
+
+Roll it forward by bumping `__DIFF_COMMIT__` / `__DIFF_REF__` in
+`diffusiongemma-26b-a4b/kernel_config.py` (or `DEFAULTS_DIFFUSION` in
+`lib/make_kernel.py`); switch GPU families by editing `__CUDA_ARCHS__`.
+
 ## Quick start
 
 ```bash
@@ -153,7 +181,7 @@ cd remote-gpu-servers
 cp .env.example .env                 # paste your Kaggle token into .env
 
 ./bin/cluster list                   # pick a project
-./bin/cluster qwen3-coder-30b up     # start the remote GPU run
+./bin/cluster qwen3-coder-30b up     # start the remote GPU run up1 to up4 according to account number in .env
 ./bin/cluster qwen3-coder-30b test   # health check + sample chat
 ./bin/cluster qwen3-coder-30b agent  # use it as an agent (opencode)
 ./bin/cluster qwen3-coder-30b stop   # end the session, free the GPU

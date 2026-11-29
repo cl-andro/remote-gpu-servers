@@ -23,8 +23,9 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from cells import CELLS, FLUX_CELLS, FLUX_FACE_CELLS, SDXL_CELLS, OMNIGEN_CELLS, JANUS_CELLS, Z_IMAGE_CELLS, PARSE_CELLS, MING_CELLS, SENSENOVA_CELLS, UNLIMITED_OCR_CELLS, XIAOMI_OCR_CELLS, SD_CHECKPOINT_CELLS, CELL_1_ENV, CELL_5_KEEPALIVE  # noqa: E402
+from cells import CELLS, FLUX_CELLS, FLUX_FACE_CELLS, SDXL_CELLS, OMNIGEN_CELLS, JANUS_CELLS, Z_IMAGE_CELLS, PARSE_CELLS, MING_CELLS, SENSENOVA_CELLS, UNLIMITED_OCR_CELLS, XIAOMI_OCR_CELLS, SD_CHECKPOINT_CELLS, CELL_1_ENV, CELL_2_MODEL, CELL_5_KEEPALIVE  # noqa: E402
 from edge0_cells import CELL_EDGE0_BUILD, CELL_EDGE0_SERVE  # noqa: E402
+from diffusion_cells import CELL_DIFFUSION_BUILD, CELL_DIFFUSION_SERVE  # noqa: E402
 
 # Placeholders whose value is not allowed to be empty.
 REQUIRED_LLM = (
@@ -41,6 +42,7 @@ DEFAULTS_LLM = {
     "__ADAPTER_REPO__": "", "__ADAPTER_FILE__": "", "__ADAPTER_SIZE_GB__": "",
     "__SPLIT_MODE__": "layer", "__EXTRA_ARGS__": "",
     "__FLASH_ATTN__": "off",
+    "__LLAMA_CPP_REPO__": "ggml-org/llama.cpp",
 }
 
 REQUIRED_FLUX = (
@@ -180,6 +182,34 @@ DEFAULTS_EDGE0 = {
     "__MODEL_SIZE_GB__": "5.99",
 }
 
+# Block-diffusion (DiffusionGemma) needs a llama.cpp fork that knows the
+# "diffusion-gemma" architecture, so it gets its own build+serve cells instead
+# of the standard llama-server path.
+REQUIRED_DIFFUSION = (
+    "__PROJECT_NAME__", "__MODEL_REPO__", "__MODEL_FILE__", "__MODEL_SIZE_GB__",
+    "__CTX__", "__NGL__", "__PORT__", "__CTL_PORT__",
+    "__SERVE_MINUTES__", "__MODEL_ALIAS__",
+)
+
+DEFAULTS_DIFFUSION = {
+    "__SPLIT_MODE__": "layer",
+    "__EXTRA_ARGS__": "",
+    "__FLASH_ATTN__": "off",
+    # optional companion downloads (none for the diffusion GGUF)
+    "__MMPROJ_REPO__": "", "__MMPROJ_FILE__": "", "__MMPROJ_SIZE_GB__": "",
+    "__DRAFT_FILE__": "", "__DRAFT_SIZE_GB__": "",
+    "__PLE_REPO__": "", "__PLE_FILE__": "", "__PLE_SIZE_GB__": "",
+    "__ADAPTER_REPO__": "", "__ADAPTER_FILE__": "", "__ADAPTER_SIZE_GB__": "",
+    # Fork of llama.cpp carrying ggml-org/llama.cpp#24427 (diffusion-gemma).
+    "__DIFF_REPO__": "lnigam/llama.cpp",
+    "__DIFF_REF__": "nvidia-diffusion-gemma",
+    "__DIFF_COMMIT__": "dd0cf04459b0c4f43aa6667dbc0879ac0cd50323",
+    "__DIFF_TARGET__": "llama-diffusion-gemma-server",
+    "__DIFF_STEPS__": "48",
+    # Kaggle dual Tesla T4 -> compute capability 7.5
+    "__CUDA_ARCHS__": "75",
+}
+
 
 COMMON_DEFAULTS = {
     "__CLOUDFLARE_TUNNEL_TOKEN__": "",
@@ -252,6 +282,9 @@ def load_cfg(project_dir: str) -> dict:
     elif model_type == "edge0":
         defaults = dict(DEFAULTS_EDGE0)
         required = REQUIRED_EDGE0
+    elif model_type in ("diffusion", "diffusion-gemma", "block-diffusion"):
+        defaults = dict(DEFAULTS_DIFFUSION)
+        required = REQUIRED_DIFFUSION
     else:
         defaults = dict(DEFAULTS_LLM)
         required = REQUIRED_LLM
@@ -321,6 +354,9 @@ def main() -> None:
         template_cells = SD_CHECKPOINT_CELLS
     elif model_type == "edge0":
         template_cells = [CELL_1_ENV, CELL_EDGE0_BUILD, CELL_EDGE0_SERVE, CELL_5_KEEPALIVE]
+    elif model_type in ("diffusion", "diffusion-gemma", "block-diffusion"):
+        template_cells = [CELL_1_ENV, CELL_2_MODEL, CELL_DIFFUSION_BUILD,
+                          CELL_DIFFUSION_SERVE, CELL_5_KEEPALIVE]
     else:
         template_cells = CELLS
     cells = [render(c, cfg) for c in template_cells]

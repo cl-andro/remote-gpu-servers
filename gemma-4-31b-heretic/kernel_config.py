@@ -1,4 +1,4 @@
-"""Project config for Gemma 4 31B Heretic (uncensored) vision-language server.
+"""Project config for Gemma 4 31B Heretic (uncensored) text-only server.
 
 The shared generator (../lib/make_kernel.py) reads `CFG` and writes
 `notebook.ipynb`. Edit values here, then run:  ./ctr.sh push
@@ -29,10 +29,9 @@ CFG = {
     "__CTL_PORT__": "8081",
     "__SERVE_MINUTES__": "660",
 
-    # --- vision projector ---
-    "__MMPROJ_REPO__": "mradermacher/gemma-4-31B-it-heretic-GGUF",
-    "__MMPROJ_FILE__": "mmproj-gemma-4-31B-it-heretic-F16.gguf",
-    "__MMPROJ_SIZE_GB__": "0.64",
+    # --- no vision projector (text-only model) ---
+    "__MMPROJ_FILE__": "",
+    "__MMPROJ_SIZE_GB__": "",
     "__DRAFT_FILE__": "",
     "__DRAFT_SIZE_GB__": "",
 }

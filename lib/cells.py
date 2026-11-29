@@ -114,8 +114,9 @@ CELL_3_LLAMA = r'''
 import os, subprocess, glob, time
 
 LLAMA_BUILD = "__LLAMA_BUILD__"
+LLAMA_CPP_REPO = "__LLAMA_CPP_REPO__" or "ggml-org/llama.cpp"
 LLAMA_DIR = "/kaggle/temp/llama"
-BASE = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA_BUILD}"
+BASE = f"https://github.com/{LLAMA_CPP_REPO}/releases/download/{LLAMA_BUILD}"
 os.makedirs(LLAMA_DIR, exist_ok=True)
 
 
@@ -127,10 +128,26 @@ def llama_server_path():
     return hits[0] if hits else None
 
 
+# Determine asset naming convention based on repo
+is_prism = "PrismML" in LLAMA_CPP_REPO
+if is_prism:
+    # PrismML naming: llama-prism-<build>-bin-linux-cuda-12.8-x64.tar.gz
+    # But LLAMA_BUILD already contains "prism-" prefix, so use it directly
+    # PrismML doesn't have separate cudart package
+    build_suffix = LLAMA_BUILD.replace("prism-", "")  # Remove prism- prefix if present
+    MAIN_ASSET = f"llama-prism-{build_suffix}-bin-linux-cuda-12.8-x64.tar.gz"
+    CUDA_ASSET = ""  # No separate cudart for PrismML
+else:
+    # ggml-org naming: llama-<build>-bin-ubuntu-cuda-12.8-x64.tar.gz
+    MAIN_ASSET = f"llama-{LLAMA_BUILD}-bin-ubuntu-cuda-12.8-x64.tar.gz"
+    CUDA_ASSET = f"cudart-llama-{LLAMA_BUILD}-bin-ubuntu-cuda-12.8-x64.tar.gz"
+
+
 if not llama_server_path():
     # 1. Check attached Kaggle datasets for prebuilt archives or binaries
-    for asset in (f"llama-{LLAMA_BUILD}-bin-ubuntu-cuda-12.8-x64.tar.gz",
-                  f"cudart-llama-{LLAMA_BUILD}-bin-ubuntu-cuda-12.8-x64.tar.gz"):
+    for asset in (MAIN_ASSET, CUDA_ASSET):
+        if not asset:
+            continue
         local_hits = glob.glob(os.path.join("/kaggle/input", "**", asset), recursive=True)
         if local_hits:
             print(f"Extracting {asset} from attached dataset: {local_hits[0]}", flush=True)
@@ -141,8 +158,9 @@ if not llama_server_path():
 
     # 2. Fall back to downloading from GitHub Releases (with mirror fallback) if not found
     if not llama_server_path():
-        for asset in (f"llama-{LLAMA_BUILD}-bin-ubuntu-cuda-12.8-x64.tar.gz",
-                      f"cudart-llama-{LLAMA_BUILD}-bin-ubuntu-cuda-12.8-x64.tar.gz"):
+        for asset in (MAIN_ASSET, CUDA_ASSET):
+            if not asset:
+                continue
             dest = os.path.join(LLAMA_DIR, asset)
             candidate_urls = [
                 f"{BASE}/{asset}",
@@ -192,6 +210,28 @@ for so_file in glob.glob(os.path.join(LLAMA_DIR, "**", "*.so*"), recursive=True)
                 subprocess.run(["cp", "-a", so_file, dest_so], check=True)
             except Exception:
                 pass
+
+# For PrismML builds, install CUDA runtime if libcudart.so.12 is missing
+if "PrismML" in LLAMA_CPP_REPO:
+    import ctypes.util
+    if not ctypes.util.find_library("cudart"):
+        print("Installing CUDA runtime (libcudart.so.12) for PrismML build...", flush=True)
+        # Find existing CUDA libraries on system
+        import glob
+        cuda_libs = glob.glob("/usr/lib/**/libcudart*.so*", recursive=True)
+        cuda_libs += glob.glob("/usr/local/cuda*/lib*/libcudart*.so*", recursive=True)
+        cuda_libs += glob.glob("/opt/cuda*/lib*/libcudart*.so*", recursive=True)
+        if cuda_libs:
+            cuda_dir = os.path.dirname(cuda_libs[0])
+            print(f"Found CUDA libs at: {cuda_dir}", flush=True)
+            os.environ["LD_LIBRARY_PATH"] = cuda_dir + ":" + os.environ.get("LD_LIBRARY_PATH", "")
+        else:
+            # Try to install from Ubuntu repo
+            subprocess.run(["apt-get", "update"], check=True, capture_output=True)
+            subprocess.run(["apt-get", "install", "-y", "libcudart12"], check=True, capture_output=True)
+            subprocess.run(["ldconfig"], check=True)
+        # Verify
+        print(f"libcudart: {ctypes.util.find_library('cudart')}", flush=True)
 
 all_lib_dirs = {os.path.dirname(p) for p in glob.glob(os.path.join(LLAMA_DIR, "**", "*.so*"), recursive=True)}
 all_lib_dirs.add(LLAMA_BIN_DIR)
@@ -628,10 +668,13 @@ threading.Thread(target=ctl.serve_forever, daemon=True).start()
 # ---- publish both tunnels ----
 CF_TOKEN = "__CLOUDFLARE_TUNNEL_TOKEN__" or os.environ.get("CLOUDFLARE_TUNNEL_TOKEN", "")
 STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
+# Use unique quick tunnel per model (allows multiple models simultaneously)
+# Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
+USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
-    if CF_TOKEN:
+    if CF_TOKEN and USE_NAMED_TUNNEL:
         print("Starting named Cloudflare tunnel with token...", flush=True)
         proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "run", "--token", CF_TOKEN, "--url", url],
                                 stdout=fh, stderr=subprocess.STDOUT)
@@ -643,6 +686,7 @@ def start_public_tunnel(url, log_path):
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
     else:
+        # Use quick tunnel for unique URL per model
         subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
                          stdout=fh, stderr=subprocess.STDOUT)
         for _ in range(60):
@@ -1206,10 +1250,13 @@ print("Image server running on port", PORT, flush=True)
 # ---- publish both tunnels ----
 CF_TOKEN = "__CLOUDFLARE_TUNNEL_TOKEN__" or os.environ.get("CLOUDFLARE_TUNNEL_TOKEN", "")
 STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
+# Use unique quick tunnel per model (allows multiple models simultaneously)
+# Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
+USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
-    if CF_TOKEN:
+    if CF_TOKEN and USE_NAMED_TUNNEL:
         print("Starting named Cloudflare tunnel with token...", flush=True)
         proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "run", "--token", CF_TOKEN, "--url", url],
                                 stdout=fh, stderr=subprocess.STDOUT)
@@ -1221,6 +1268,7 @@ def start_public_tunnel(url, log_path):
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
     else:
+        # Use quick tunnel for unique URL per model
         subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
                          stdout=fh, stderr=subprocess.STDOUT)
         for _ in range(60):
@@ -1659,10 +1707,13 @@ print("Image server running on port", PORT, flush=True)
 # ---- publish both tunnels ----
 CF_TOKEN = "__CLOUDFLARE_TUNNEL_TOKEN__" or os.environ.get("CLOUDFLARE_TUNNEL_TOKEN", "")
 STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
+# Use unique quick tunnel per model (allows multiple models simultaneously)
+# Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
+USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
-    if CF_TOKEN:
+    if CF_TOKEN and USE_NAMED_TUNNEL:
         print("Starting named Cloudflare tunnel with token...", flush=True)
         proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "run", "--token", CF_TOKEN, "--url", url],
                                 stdout=fh, stderr=subprocess.STDOUT)
@@ -1674,6 +1725,7 @@ def start_public_tunnel(url, log_path):
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
     else:
+        # Use quick tunnel for unique URL per model
         subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
                          stdout=fh, stderr=subprocess.STDOUT)
         for _ in range(60):
@@ -2348,10 +2400,13 @@ print("OmniGen server running on port", PORT, flush=True)
 # ---- publish both tunnels ----
 CF_TOKEN = "__CLOUDFLARE_TUNNEL_TOKEN__" or os.environ.get("CLOUDFLARE_TUNNEL_TOKEN", "")
 STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
+# Use unique quick tunnel per model (allows multiple models simultaneously)
+# Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
+USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
-    if CF_TOKEN:
+    if CF_TOKEN and USE_NAMED_TUNNEL:
         print("Starting named Cloudflare tunnel with token...", flush=True)
         proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "run", "--token", CF_TOKEN, "--url", url],
                                 stdout=fh, stderr=subprocess.STDOUT)
@@ -2363,6 +2418,7 @@ def start_public_tunnel(url, log_path):
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
     else:
+        # Use quick tunnel for unique URL per model
         subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
                          stdout=fh, stderr=subprocess.STDOUT)
         for _ in range(60):
@@ -2828,10 +2884,13 @@ print("Janus server running on port", PORT, flush=True)
 # ---- publish both tunnels ----
 CF_TOKEN = "__CLOUDFLARE_TUNNEL_TOKEN__" or os.environ.get("CLOUDFLARE_TUNNEL_TOKEN", "")
 STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
+# Use unique quick tunnel per model (allows multiple models simultaneously)
+# Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
+USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
-    if CF_TOKEN:
+    if CF_TOKEN and USE_NAMED_TUNNEL:
         print("Starting named Cloudflare tunnel with token...", flush=True)
         proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "run", "--token", CF_TOKEN, "--url", url],
                                 stdout=fh, stderr=subprocess.STDOUT)
@@ -2843,6 +2902,7 @@ def start_public_tunnel(url, log_path):
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
     else:
+        # Use quick tunnel for unique URL per model
         subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
                          stdout=fh, stderr=subprocess.STDOUT)
         for _ in range(60):
@@ -3281,10 +3341,13 @@ print("Z-Image server running on port", PORT, flush=True)
 # ---- publish both tunnels ----
 CF_TOKEN = "__CLOUDFLARE_TUNNEL_TOKEN__" or os.environ.get("CLOUDFLARE_TUNNEL_TOKEN", "")
 STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
+# Use unique quick tunnel per model (allows multiple models simultaneously)
+# Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
+USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
-    if CF_TOKEN:
+    if CF_TOKEN and USE_NAMED_TUNNEL:
         print("Starting named Cloudflare tunnel with token...", flush=True)
         proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "run", "--token", CF_TOKEN, "--url", url],
                                 stdout=fh, stderr=subprocess.STDOUT)
@@ -3296,6 +3359,7 @@ def start_public_tunnel(url, log_path):
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
     else:
+        # Use quick tunnel for unique URL per model
         subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
                          stdout=fh, stderr=subprocess.STDOUT)
         for _ in range(60):
@@ -3905,10 +3969,13 @@ print("FLUX Face Swapper server running on port", PORT, flush=True)
 # ---- publish both tunnels ----
 CF_TOKEN = "__CLOUDFLARE_TUNNEL_TOKEN__" or os.environ.get("CLOUDFLARE_TUNNEL_TOKEN", "")
 STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
+# Use unique quick tunnel per model (allows multiple models simultaneously)
+# Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
+USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
-    if CF_TOKEN:
+    if CF_TOKEN and USE_NAMED_TUNNEL:
         print("Starting named Cloudflare tunnel with token...", flush=True)
         proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "run", "--token", CF_TOKEN, "--url", url],
                                 stdout=fh, stderr=subprocess.STDOUT)
@@ -3920,6 +3987,7 @@ def start_public_tunnel(url, log_path):
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
     else:
+        # Use quick tunnel for unique URL per model
         subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
                          stdout=fh, stderr=subprocess.STDOUT)
         for _ in range(60):
@@ -4446,10 +4514,13 @@ print("Nemotron Parse server running on port", PORT, flush=True)
 # ---- publish both tunnels ----
 CF_TOKEN = "__CLOUDFLARE_TUNNEL_TOKEN__" or os.environ.get("CLOUDFLARE_TUNNEL_TOKEN", "")
 STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
+# Use unique quick tunnel per model (allows multiple models simultaneously)
+# Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
+USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
-    if CF_TOKEN:
+    if CF_TOKEN and USE_NAMED_TUNNEL:
         print("Starting named Cloudflare tunnel with token...", flush=True)
         proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "run", "--token", CF_TOKEN, "--url", url],
                                 stdout=fh, stderr=subprocess.STDOUT)
@@ -4461,6 +4532,7 @@ def start_public_tunnel(url, log_path):
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
     else:
+        # Use quick tunnel for unique URL per model
         subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
                          stdout=fh, stderr=subprocess.STDOUT)
         for _ in range(60):
@@ -5043,10 +5115,13 @@ print("Ming-3.0-TTS server running on port", PORT, flush=True)
 # ---- publish both tunnels ----
 CF_TOKEN = "__CLOUDFLARE_TUNNEL_TOKEN__" or os.environ.get("CLOUDFLARE_TUNNEL_TOKEN", "")
 STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
+# Use unique quick tunnel per model (allows multiple models simultaneously)
+# Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
+USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
-    if CF_TOKEN:
+    if CF_TOKEN and USE_NAMED_TUNNEL:
         print("Starting named Cloudflare tunnel with token...", flush=True)
         proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "run", "--token", CF_TOKEN, "--url", url],
                                 stdout=fh, stderr=subprocess.STDOUT)
@@ -5058,6 +5133,7 @@ def start_public_tunnel(url, log_path):
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
     else:
+        # Use quick tunnel for unique URL per model
         subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
                          stdout=fh, stderr=subprocess.STDOUT)
         for _ in range(60):
@@ -5811,10 +5887,13 @@ print("SenseNova-Loop server running on port", PORT, flush=True)
 # ---- publish both tunnels ----
 CF_TOKEN = "__CLOUDFLARE_TUNNEL_TOKEN__" or os.environ.get("CLOUDFLARE_TUNNEL_TOKEN", "")
 STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
+# Use unique quick tunnel per model (allows multiple models simultaneously)
+# Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
+USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
-    if CF_TOKEN:
+    if CF_TOKEN and USE_NAMED_TUNNEL:
         print("Starting named Cloudflare tunnel with token...", flush=True)
         proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "run", "--token", CF_TOKEN, "--url", url],
                                 stdout=fh, stderr=subprocess.STDOUT)
@@ -5826,6 +5905,7 @@ def start_public_tunnel(url, log_path):
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
     else:
+        # Use quick tunnel for unique URL per model
         subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
                          stdout=fh, stderr=subprocess.STDOUT)
         for _ in range(60):
@@ -6387,10 +6467,13 @@ print("Unlimited-OCR-2 server running on port", PORT, flush=True)
 # ---- publish both tunnels ----
 CF_TOKEN = "__CLOUDFLARE_TUNNEL_TOKEN__" or os.environ.get("CLOUDFLARE_TUNNEL_TOKEN", "")
 STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
+# Use unique quick tunnel per model (allows multiple models simultaneously)
+# Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
+USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
-    if CF_TOKEN:
+    if CF_TOKEN and USE_NAMED_TUNNEL:
         print("Starting named Cloudflare tunnel with token...", flush=True)
         proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "run", "--token", CF_TOKEN, "--url", url],
                                 stdout=fh, stderr=subprocess.STDOUT)
@@ -6402,6 +6485,7 @@ def start_public_tunnel(url, log_path):
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
     else:
+        # Use quick tunnel for unique URL per model
         subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
                          stdout=fh, stderr=subprocess.STDOUT)
         for _ in range(60):
@@ -6981,10 +7065,13 @@ print("Xiaomi-OCR-0 server running on port", PORT, flush=True)
 # ---- publish both tunnels ----
 CF_TOKEN = "__CLOUDFLARE_TUNNEL_TOKEN__" or os.environ.get("CLOUDFLARE_TUNNEL_TOKEN", "")
 STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
+# Use unique quick tunnel per model (allows multiple models simultaneously)
+# Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
+USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
-    if CF_TOKEN:
+    if CF_TOKEN and USE_NAMED_TUNNEL:
         print("Starting named Cloudflare tunnel with token...", flush=True)
         proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "run", "--token", CF_TOKEN, "--url", url],
                                 stdout=fh, stderr=subprocess.STDOUT)
@@ -6996,6 +7083,7 @@ def start_public_tunnel(url, log_path):
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
     else:
+        # Use quick tunnel for unique URL per model
         subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
                          stdout=fh, stderr=subprocess.STDOUT)
         for _ in range(60):
@@ -7530,10 +7618,13 @@ print(f"OpenAI-compatible server running on port {PORT}", flush=True)
 # ---- publish both tunnels ----
 CF_TOKEN = "__CLOUDFLARE_TUNNEL_TOKEN__" or os.environ.get("CLOUDFLARE_TUNNEL_TOKEN", "")
 STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
+# Use unique quick tunnel per model (allows multiple models simultaneously)
+# Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
+USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
-    if CF_TOKEN:
+    if CF_TOKEN and USE_NAMED_TUNNEL:
         print("Starting named Cloudflare tunnel with token...", flush=True)
         proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "run", "--token", CF_TOKEN, "--url", url],
                                 stdout=fh, stderr=subprocess.STDOUT)
@@ -7545,6 +7636,7 @@ def start_public_tunnel(url, log_path):
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
     else:
+        # Use quick tunnel for unique URL per model
         subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
                          stdout=fh, stderr=subprocess.STDOUT)
         for _ in range(60):

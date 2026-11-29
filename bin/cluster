@@ -7,9 +7,16 @@
 #
 #   ./bin/cluster list                 show projects and their live status
 #   ./bin/cluster <project> up         push the kernel and wait for the URL
+#   ./bin/cluster <project> up1..up4   push to specific Kaggle account (1-4)
 #   ./bin/cluster <project> agent      launch opencode against the tunnel
+#   ./bin/cluster <project> agent1..agent4  launch opencode with specific account
 #   ./bin/cluster <project> chat "..." quick one-shot chat (no TUI)
 #   ./bin/cluster <project> status|logs|follow|stop|stop-url|test|url
+#   ./bin/cluster <project> stop1..stop4  stop specific account's kernel
+#   ./bin/cluster accounts             show multi-account pool status
+#   ./bin/cluster switch <1-4>         manually switch active Kaggle account
+#   ./bin/cluster rotate               rotate to next available account
+#   ./global-run.sh [model] [dir]      launch opencode globally (works from any directory)
 #
 # opencode is NOT vendored here: the agent step uses your installed `opencode`
 # and simply points it at the tunnel, so it tracks upstream automatically.
@@ -19,7 +26,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CTR="$ROOT/lib/ctr.sh"
 CLIENT="$ROOT/lib/cluster.py"
 ENV_FILE="$ROOT/.env"
+POOL_HELPER="$ROOT/lib/account_pool.py"
 
+# Load .env
 if [[ -f "$ENV_FILE" ]]; then
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ "$line" =~ ^[[:space:]]*# ]] && continue
@@ -34,6 +43,13 @@ if [[ -f "$ENV_FILE" ]]; then
       fi
     fi
   done < "$ENV_FILE"
+  TOKEN="$(grep -m1 -oE 'KGAT_[A-Za-z0-9]+' "$ENV_FILE" || true)"
+  [[ -n "$TOKEN" ]] && export KAGGLE_API_TOKEN="$TOKEN"
+fi
+
+# Load account pool env vars if available
+if [[ -f "$POOL_HELPER" ]]; then
+  eval "$(python3 "$POOL_HELPER" env 2>/dev/null | grep '^export ')"
 fi
 
 die() { echo "cluster: $*" >&2; exit 1; }
@@ -45,7 +61,7 @@ projects() {
 }
 
 usage() {
-  sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   echo
   echo "projects: $(projects | tr '\n' ' ')"
 }
@@ -67,12 +83,47 @@ case "$cmd" in
       printf '%-24s %s\n' "$p" "${st:-unknown}"
     done
     exit 0 ;;
+  accounts|pool)
+    python3 "$POOL_HELPER" list
+    exit 0 ;;
+  switch)
+    python3 "$POOL_HELPER" switch "${2:-}"
+    exit 0 ;;
+  rotate)
+    python3 "$POOL_HELPER" rotate "${2:-}"
+    exit 0 ;;
 esac
 
 PROJECT_NAME="${1:-}"
 SUB="${2:-}"
 PROJECT="$(resolve_project "$PROJECT_NAME")"
-[[ -n "$SUB" ]] || die "no command for '$PROJECT_NAME' (try: up, agent, chat, status)"
+[[ -n "$SUB" ]] || die "no command for '$PROJECT_NAME' (try: up, up1, agent, agent1, status, stop, stop1, chat)"
+
+# Handle multi-account commands: up1..up4, stop1..stop4, agent1..agent4, switch1..switch4
+case "$SUB" in
+  up[1-4]|stop[1-4]|agent[1-4]|switch[1-4])
+    ACCOUNT_NUM="${SUB#up}"
+    ACCOUNT_NUM="${ACCOUNT_NUM#stop}"
+    ACCOUNT_NUM="${ACCOUNT_NUM#agent}"
+    ACCOUNT_NUM="${ACCOUNT_NUM#switch}"
+    # Get kernel title for updating metadata
+    KERNEL_TITLE="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["title"])' "$PROJECT/kernel-metadata.json" 2>/dev/null || basename "$PROJECT")"
+    python3 "$POOL_HELPER" switch "$ACCOUNT_NUM" "$PROJECT" "$KERNEL_TITLE"
+    # Update env vars for the switched account
+    eval "$(python3 "$POOL_HELPER" env 2>/dev/null | grep '^export ')"
+    # Rebuild SUB to base command
+    case "$SUB" in
+      up[1-4]) SUB="up" ;;
+      stop[1-4]) SUB="stop" ;;
+      agent[1-4]) SUB="agent" ;;
+      switch[1-4]) 
+        # switch command just switches, doesn't run anything else
+        exit 0 
+        ;;
+    esac
+    ;;
+esac
+
 shift 2
 
 # Everything except `agent` is handled by the shared driver.
@@ -80,25 +131,20 @@ if [[ "$SUB" != "agent" ]]; then
   exec "$CTR" --project "$PROJECT" "$SUB" "$@"
 fi
 
-# ---- agent: generate an opencode config and launch opencode ---------------
-URL="$(cat "$PROJECT/url.txt" 2>/dev/null || true)"
-if [[ -z "$URL" ]]; then
-  URL="$("$CTR" --project "$PROJECT" url || true)"
-fi
-[[ -n "$URL" ]] || die "no tunnel URL; run: ./bin/cluster $PROJECT_NAME up"
+# ---- agent: generate an opencode config with ALL running instances across all accounts ---------------
+MODEL_TYPE=$(python3 "$ROOT/lib/get_model_type.py" "$PROJECT" 2>/dev/null || echo llm)
 
-MODEL_TYPE="$(python3 -c 'import sys;sys.path.insert(0,sys.argv[1]);import kernel_config as k;print(k.CFG.get("__MODEL_TYPE__","llm"))' "$PROJECT" 2>/dev/null || echo llm)"
 if [[ "$MODEL_TYPE" == "flux" || "$MODEL_TYPE" == "flux-face" || "$MODEL_TYPE" == "sdxl" || "$MODEL_TYPE" == "omnigen" || "$MODEL_TYPE" == "janus" || "$MODEL_TYPE" == "zimage" || "$MODEL_TYPE" == "sd-checkpoint" ]]; then
   die "'$PROJECT_NAME' is an image generation model, not a text LLM.
-  - Interactive Web UI: $URL
+  - Interactive Web UI: ./bin/cluster $PROJECT_NAME url
   - CLI image generator: ./bin/cluster $PROJECT_NAME gen 'your prompt' -o output.png"
 elif [[ "$MODEL_TYPE" == "parse" || "$MODEL_TYPE" == "nemotron-parse" ]]; then
   die "'$PROJECT_NAME' is a document OCR & layout parsing model.
-  - Interactive Web UI: $URL
+  - Interactive Web UI: ./bin/cluster $PROJECT_NAME url
   - CLI document parser: ./bin/cluster $PROJECT_NAME parse <image_path> [--mode markdown|full|chart] [--out output.md]"
 elif [[ "$MODEL_TYPE" == "ming-tts" || "$MODEL_TYPE" == "tts" || "$MODEL_TYPE" == "ming" ]]; then
   die "'$PROJECT_NAME' is a neural text-to-speech studio model.
-  - Interactive Web Studio: $URL
+  - Interactive Web UI: ./bin/cluster $PROJECT_NAME url
   - CLI speech synthesizer: ./bin/cluster $PROJECT_NAME tts 'Your text here' [--out speech.wav] [--language English]"
 fi
 
@@ -111,7 +157,8 @@ mkdir -p "$(dirname "$CFG")"
 
 cleanup_agent() {
   rm -f "$CFG"
-  rm -rf "$PROJECT/.cluster"
+  # Keep project-local .cluster config and global ~/.config/opencode/opencode.json
+  # so the model stays usable from any directory after exit
   opencode reload >/dev/null 2>&1 || true
 }
 trap cleanup_agent EXIT INT TERM
@@ -126,102 +173,14 @@ for arg in "$@"; do
   fi
 done
 
-python3 - "$PROJECT" "$URL" "$CFG" "$WITH_REA" <<'PY'
-import json, os, sys
-project, url, out = sys.argv[1], sys.argv[2], sys.argv[3]
-with_rea = sys.argv[4].lower() in ("true", "1", "yes")
-
-root_env = os.path.abspath(os.path.join(project, "..", ".env"))
-if os.path.exists(root_env):
-    with open(root_env) as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, v = line.split("=", 1)
-            k = k.strip()
-            v = v.strip().strip("'\"")
-            if k not in os.environ and v:
-                os.environ[k] = v
-
-sys.path.insert(0, project)
-import kernel_config as k
-CFG = k.CFG
-alias = CFG.get("__MODEL_ALIAS__", "model")
-name = CFG.get("__PROJECT_NAME__", alias)
-ctx = int(CFG.get("__CTX__", "32768"))
-
-# llama-server's -c is prompt + generation combined. If the client believes the
-# whole window is prompt space it will ask for a full max_tokens on top and get
-# a hard `exceed_context_size_error`. Reserve the output budget up front.
-output = int(os.environ.get("CLUSTER_MAX_OUTPUT") or min(8192, max(2048, ctx // 4)))
-usable = max(2048, ctx - output - 512)   # 512-token safety margin for tokenizer drift
-keep = int(os.environ.get("CLUSTER_COMPACT_KEEP") or max(2000, min(15000, usable // 4)))
-buffer = os.environ.get("CLUSTER_COMPACT_BUFFER") or "20%"
-
-api_key = os.environ.get("CLUSTER_API_KEY") or os.environ.get("CLUSTER_AUTH_PASS") or ""
-cfg = {
-    "$schema": "https://opencode.ai/config.json",
-    "provider": {
-        "cluster": {
-            "npm": "@ai-sdk/openai-compatible",
-            "name": "Cluster (remote GPU)",
-            "options": {"baseURL": url.rstrip("/") + "/v1", "apiKey": api_key},
-            "models": {
-                alias: {
-                    "id": alias,
-                    "name": f"{name} (Kaggle GPU)",
-                    "limit": {"context": usable, "output": output},
-                }
-            },
-        }
-    },
-    "model": f"cluster/{alias}",
-    # Keep the session alive past the window: summarize older turns, keep the
-    # recent ones verbatim. Tuned for the server's real -c budget.
-    "compaction": {
-        "auto": True,
-        "keep": {"tokens": keep},
-        "buffer": buffer,
-    },
-}
-
-# Small windows pause the session while the summary is generated. On a 32k
-# model that is ~1-2 minutes of prefill, so prepare the summary in the
-# background instead (OpenCode marks this experimental).
-if ctx <= 65536 and os.environ.get("CLUSTER_BG_COMPACTION", "1") != "0":
-    cfg["experimental"] = {"background_compaction": True}
-
-compact_model = os.environ.get("CLUSTER_COMPACT_MODEL")
-if compact_model:
-    cfg.setdefault("agents", {})["compaction"] = {"model": compact_model}
-
-if not with_rea:
-    # Disable rea during cluster agent runs to prevent 229 MCP tools from inflating system prompts to ~4k tokens
-    cfg["mcp"] = {
-        "rea": {
-            "enabled": False,
-        }
-    }
-
-with open(out, "w") as f:
-    json.dump(cfg, f, indent=2)
-# Also keep a copy inside the project folder
-proj_cfg = os.path.join(project, ".cluster", "opencode.json")
-os.makedirs(os.path.dirname(proj_cfg), exist_ok=True)
-with open(proj_cfg, "w") as f:
-    json.dump(cfg, f, indent=2)
-
-mcp_status = "enabled (--with-rea)" if with_rea else "automatically disabled (prompt prefill fast ~15s)"
-print(f"wrote {out}\n  baseURL {cfg['provider']['cluster']['options']['baseURL']}\n  model   cluster/{alias}\n"
-      f"  context {usable} prompt + {output} output (server -c {ctx})\n"
-      f"  compact at {buffer} free, keep {keep} recent tokens\n"
-      f"  mcp     rea {mcp_status}")
-PY
+# Discover all running instances of this model across all accounts
+# Build opencode config with all instances as separate models
+python3 "$ROOT/lib/discover_instances.py" "$PROJECT" "$CFG" "$WITH_REA" "$MODEL_TYPE" --global
 
 opencode reload >/dev/null 2>&1 || true
 
 echo
-echo "launching opencode against $URL (Ctrl-C or /exit to quit)"
-echo "the Kaggle session keeps running; stop it later with: ./bin/cluster $PROJECT_NAME stop"
+echo "launching opencode with all running instances (Ctrl-C or /exit to quit)"
+echo "the Kaggle sessions keep running; stop them later with: ./bin/cluster $PROJECT_NAME stop"
+echo "global config also written to ~/.config/opencode/opencode.json — use ./global-run.sh from any dir"
 opencode "${ARGS[@]}"
