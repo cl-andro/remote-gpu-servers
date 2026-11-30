@@ -178,6 +178,11 @@ case "$CMD" in
       exit 1
     fi
     echo "$URL" | tee "$URL_FILE"
+    # Auto-start tunnel stack if Cloudflare token configured
+    if grep -q "^CLOUDFLARE_TUNNEL_TOKEN=" "$ROOT/.env" 2>/dev/null; then
+        echo "Starting Cloudflare tunnel stack for custom domain..."
+        "$ROOT/lib/start_tunnel_stack.sh" "$PROJECT"
+    fi
     ;;
   url)
     URL=""
@@ -241,6 +246,10 @@ PY
         *COMPLETE*|*ERROR*|*CANCEL*)
           echo "Stopped: $STATE"
           echo "GPU released."
+          # Stop tunnel stack if running
+          if grep -q "^CLOUDFLARE_TUNNEL_TOKEN=" "$ROOT/.env" 2>/dev/null; then
+              "$ROOT/lib/stop_tunnel_stack.sh" "$PROJECT"
+          fi
           exit 0
           ;;
       esac

@@ -24,8 +24,8 @@ CFG = {
     "__EXTRA_ARGS__": "-b 512 -ub 512",
 
     # --- networking ---
-    "__PORT__": "8080",
-    "__CTL_PORT__": "8081",
+    "__PORT__": "8082",
+    "__CTL_PORT__": "8083",
     "__SERVE_MINUTES__": "660",
 
     # --- optional companions (leave "" to disable) ---
