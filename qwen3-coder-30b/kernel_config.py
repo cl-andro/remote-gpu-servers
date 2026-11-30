@@ -21,7 +21,9 @@ CFG = {
     "__NGL__": "99",
     "__SPLIT_MODE__": "layer",
     "__FLASH_ATTN__": "on",
-    "__EXTRA_ARGS__": "-b 512 -ub 512",
+    # Optimize token/s: flash attention+KV-quant on, larger batch for prefill,
+    # reuse prompt cache. MoE (3B active) is fast; KV-q lets batch grow without OOM.
+    "__EXTRA_ARGS__": "-b 2048 -ub 1024 -fa on -ctk q8_0 -ctv q8_0 --cache-reuse 256",
 
     # --- networking ---
     "__PORT__": "8082",
