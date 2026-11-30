@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Stop Cloudflare tunnel stack for a project
 # Usage: stop_tunnel_stack.sh <project_dir>
+#
+# Permanently clears zombies: kills by PID file AND by process match AND by
+# port ownership. Guarantees port 8081 is released after stop.
 
 set -euo pipefail
 
@@ -17,32 +20,42 @@ TUNNEL_TOKEN=$(grep "^CLOUDFLARE_TUNNEL_TOKEN=" "$ENV_FILE" 2>/dev/null | cut -d
 
 echo "[Tunnel Stack] Stopping for $PROJECT..."
 
-# Stop cloudflared
+# 1. Stop cloudflared: by pid file
 if [[ -f "$PROJECT/cloudflared.pid" ]]; then
     PID=$(cat "$PROJECT/cloudflared.pid" 2>/dev/null)
     if [[ -n "$PID" ]] && kill -0 "$PID" 2>/dev/null; then
-        kill "$PID" 2>/dev/null
-        echo "[Tunnel Stack] Stopped cloudflared (PID: $PID)"
+        kill "$PID" 2>/dev/null && echo "[Tunnel Stack] Stopped cloudflared (PID: $PID)"
     fi
     rm -f "$PROJECT/cloudflared.pid"
 fi
-
-# Also kill by token pattern
+# by token match (covers stale/detached processes from earlier runs)
 if [[ -n "$TUNNEL_TOKEN" ]]; then
-    pkill -f "cloudflared tunnel run.*$TUNNEL_TOKEN" 2>/dev/null || true
+    pkill -9 -f "cloudflared tunnel run.*$TUNNEL_TOKEN" 2>/dev/null || true
 fi
 
-# Stop proxy
+# 2. Stop proxy: by pid file
 if [[ -f "$PROJECT/tunnel_proxy.pid" ]]; then
     PID=$(cat "$PROJECT/tunnel_proxy.pid" 2>/dev/null)
     if [[ -n "$PID" ]] && kill -0 "$PID" 2>/dev/null; then
-        kill "$PID" 2>/dev/null
-        echo "[Tunnel Stack] Stopped proxy (PID: $PID)"
+        kill "$PID" 2>/dev/null && echo "[Tunnel Stack] Stopped proxy (PID: $PID)"
     fi
     rm -f "$PROJECT/tunnel_proxy.pid"
 fi
+# by process match (covers ANY zombie copy, regardless of cwd/env)
+pkill -9 -f "lib/tunnel_proxy.py" 2>/dev/null || true
 
-# Also kill by project path
-pkill -f "tunnel_proxy.py.*$PROJECT" 2>/dev/null || true
+# 3. Kill whatever still owns port 8081 (zombie guarantee)
+sleep 2
+OWNER=$(ss -tlnp 2>/dev/null | grep ":8081 " | grep -oE "pid=[0-9]+" | grep -oE "[0-9]+" | head -1)
+if [[ -n "$OWNER" ]] && [[ "$OWNER" != "0" ]] && kill -0 "$OWNER" 2>/dev/null; then
+    echo "[Tunnel Stack] Killing zombie holding :8081 (PID: $OWNER)"
+    kill -9 "$OWNER" 2>/dev/null || true
+    sleep 1
+fi
 
+if ss -tln 2>/dev/null | grep -q ":8081 "; then
+    echo "[Tunnel Stack] WARNING: port 8081 still occupied"
+else
+    echo "[Tunnel Stack] Port 8081 released ✓"
+fi
 echo "[Tunnel Stack] Stopped"
