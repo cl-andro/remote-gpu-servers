@@ -672,6 +672,22 @@ STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
 # Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
 USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
+def _try_quick_tunnel(url, log_path, loops=30):
+    fh = open(log_path, "w")
+    proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
+                            stdout=fh, stderr=subprocess.STDOUT)
+    for _ in range(loops):
+        time.sleep(2)
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
+        if m:
+            return m.group(0)
+    proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+    return None
+
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
     if CF_TOKEN and USE_NAMED_TUNNEL:
@@ -685,26 +701,33 @@ def start_public_tunnel(url, log_path):
             print(open(log_path).read()[-2000:], flush=True)
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
-    else:
-        # Use quick tunnel for unique URL per model
-        subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                         stdout=fh, stderr=subprocess.STDOUT)
-        for _ in range(60):
-            time.sleep(2)
-            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-            if m:
-                return m.group(0)
-        return None
+    # Quick tunnels transiently return HTTP 429 (Cloudflare rate limit); retry
+    # with backoff instead of failing the whole kernel when the model is fine.
+    for attempt in range(1, 7):
+        print(f"quick tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
+    return None
 
 def start_tunnel(url, log_path):
-    fh = open(log_path, "w")
-    subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                     stdout=fh, stderr=subprocess.STDOUT)
-    for _ in range(60):
-        time.sleep(2)
-        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-        if m:
-            return m.group(0)
+    for attempt in range(1, 7):
+        print(f"control tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("control cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("control cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
     return None
 
 public_url = start_public_tunnel(f"http://127.0.0.1:{PORT}", CF_LOG)
@@ -1254,6 +1277,22 @@ STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
 # Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
 USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
+def _try_quick_tunnel(url, log_path, loops=30):
+    fh = open(log_path, "w")
+    proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
+                            stdout=fh, stderr=subprocess.STDOUT)
+    for _ in range(loops):
+        time.sleep(2)
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
+        if m:
+            return m.group(0)
+    proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+    return None
+
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
     if CF_TOKEN and USE_NAMED_TUNNEL:
@@ -1267,26 +1306,33 @@ def start_public_tunnel(url, log_path):
             print(open(log_path).read()[-2000:], flush=True)
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
-    else:
-        # Use quick tunnel for unique URL per model
-        subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                         stdout=fh, stderr=subprocess.STDOUT)
-        for _ in range(60):
-            time.sleep(2)
-            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-            if m:
-                return m.group(0)
-        return None
+    # Quick tunnels transiently return HTTP 429 (Cloudflare rate limit); retry
+    # with backoff instead of failing the whole kernel when the model is fine.
+    for attempt in range(1, 7):
+        print(f"quick tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
+    return None
 
 def start_tunnel(url, log_path):
-    fh = open(log_path, "w")
-    subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                     stdout=fh, stderr=subprocess.STDOUT)
-    for _ in range(60):
-        time.sleep(2)
-        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-        if m:
-            return m.group(0)
+    for attempt in range(1, 7):
+        print(f"control tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("control cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("control cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
     return None
 
 public_url = start_public_tunnel(f"http://127.0.0.1:{PORT}", CF_LOG)
@@ -1711,6 +1757,22 @@ STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
 # Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
 USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
+def _try_quick_tunnel(url, log_path, loops=30):
+    fh = open(log_path, "w")
+    proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
+                            stdout=fh, stderr=subprocess.STDOUT)
+    for _ in range(loops):
+        time.sleep(2)
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
+        if m:
+            return m.group(0)
+    proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+    return None
+
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
     if CF_TOKEN and USE_NAMED_TUNNEL:
@@ -1724,26 +1786,33 @@ def start_public_tunnel(url, log_path):
             print(open(log_path).read()[-2000:], flush=True)
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
-    else:
-        # Use quick tunnel for unique URL per model
-        subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                         stdout=fh, stderr=subprocess.STDOUT)
-        for _ in range(60):
-            time.sleep(2)
-            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-            if m:
-                return m.group(0)
-        return None
+    # Quick tunnels transiently return HTTP 429 (Cloudflare rate limit); retry
+    # with backoff instead of failing the whole kernel when the model is fine.
+    for attempt in range(1, 7):
+        print(f"quick tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
+    return None
 
 def start_tunnel(url, log_path):
-    fh = open(log_path, "w")
-    subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                     stdout=fh, stderr=subprocess.STDOUT)
-    for _ in range(60):
-        time.sleep(2)
-        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-        if m:
-            return m.group(0)
+    for attempt in range(1, 7):
+        print(f"control tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("control cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("control cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
     return None
 
 public_url = start_public_tunnel(f"http://127.0.0.1:{PORT}", CF_LOG)
@@ -2404,6 +2473,22 @@ STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
 # Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
 USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
+def _try_quick_tunnel(url, log_path, loops=30):
+    fh = open(log_path, "w")
+    proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
+                            stdout=fh, stderr=subprocess.STDOUT)
+    for _ in range(loops):
+        time.sleep(2)
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
+        if m:
+            return m.group(0)
+    proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+    return None
+
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
     if CF_TOKEN and USE_NAMED_TUNNEL:
@@ -2417,26 +2502,33 @@ def start_public_tunnel(url, log_path):
             print(open(log_path).read()[-2000:], flush=True)
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
-    else:
-        # Use quick tunnel for unique URL per model
-        subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                         stdout=fh, stderr=subprocess.STDOUT)
-        for _ in range(60):
-            time.sleep(2)
-            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-            if m:
-                return m.group(0)
-        return None
+    # Quick tunnels transiently return HTTP 429 (Cloudflare rate limit); retry
+    # with backoff instead of failing the whole kernel when the model is fine.
+    for attempt in range(1, 7):
+        print(f"quick tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
+    return None
 
 def start_tunnel(url, log_path):
-    fh = open(log_path, "w")
-    subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                     stdout=fh, stderr=subprocess.STDOUT)
-    for _ in range(60):
-        time.sleep(2)
-        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-        if m:
-            return m.group(0)
+    for attempt in range(1, 7):
+        print(f"control tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("control cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("control cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
     return None
 
 public_url = start_public_tunnel(f"http://127.0.0.1:{PORT}", CF_LOG)
@@ -2888,6 +2980,22 @@ STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
 # Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
 USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
+def _try_quick_tunnel(url, log_path, loops=30):
+    fh = open(log_path, "w")
+    proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
+                            stdout=fh, stderr=subprocess.STDOUT)
+    for _ in range(loops):
+        time.sleep(2)
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
+        if m:
+            return m.group(0)
+    proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+    return None
+
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
     if CF_TOKEN and USE_NAMED_TUNNEL:
@@ -2901,26 +3009,33 @@ def start_public_tunnel(url, log_path):
             print(open(log_path).read()[-2000:], flush=True)
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
-    else:
-        # Use quick tunnel for unique URL per model
-        subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                         stdout=fh, stderr=subprocess.STDOUT)
-        for _ in range(60):
-            time.sleep(2)
-            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-            if m:
-                return m.group(0)
-        return None
+    # Quick tunnels transiently return HTTP 429 (Cloudflare rate limit); retry
+    # with backoff instead of failing the whole kernel when the model is fine.
+    for attempt in range(1, 7):
+        print(f"quick tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
+    return None
 
 def start_tunnel(url, log_path):
-    fh = open(log_path, "w")
-    subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                     stdout=fh, stderr=subprocess.STDOUT)
-    for _ in range(60):
-        time.sleep(2)
-        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-        if m:
-            return m.group(0)
+    for attempt in range(1, 7):
+        print(f"control tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("control cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("control cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
     return None
 
 public_url = start_public_tunnel(f"http://127.0.0.1:{PORT}", CF_LOG)
@@ -3345,6 +3460,22 @@ STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
 # Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
 USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
+def _try_quick_tunnel(url, log_path, loops=30):
+    fh = open(log_path, "w")
+    proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
+                            stdout=fh, stderr=subprocess.STDOUT)
+    for _ in range(loops):
+        time.sleep(2)
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
+        if m:
+            return m.group(0)
+    proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+    return None
+
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
     if CF_TOKEN and USE_NAMED_TUNNEL:
@@ -3358,26 +3489,33 @@ def start_public_tunnel(url, log_path):
             print(open(log_path).read()[-2000:], flush=True)
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
-    else:
-        # Use quick tunnel for unique URL per model
-        subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                         stdout=fh, stderr=subprocess.STDOUT)
-        for _ in range(60):
-            time.sleep(2)
-            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-            if m:
-                return m.group(0)
-        return None
+    # Quick tunnels transiently return HTTP 429 (Cloudflare rate limit); retry
+    # with backoff instead of failing the whole kernel when the model is fine.
+    for attempt in range(1, 7):
+        print(f"quick tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
+    return None
 
 def start_tunnel(url, log_path):
-    fh = open(log_path, "w")
-    subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                     stdout=fh, stderr=subprocess.STDOUT)
-    for _ in range(60):
-        time.sleep(2)
-        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-        if m:
-            return m.group(0)
+    for attempt in range(1, 7):
+        print(f"control tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("control cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("control cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
     return None
 
 public_url = start_public_tunnel(f"http://127.0.0.1:{PORT}", CF_LOG)
@@ -3973,6 +4111,22 @@ STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
 # Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
 USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
+def _try_quick_tunnel(url, log_path, loops=30):
+    fh = open(log_path, "w")
+    proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
+                            stdout=fh, stderr=subprocess.STDOUT)
+    for _ in range(loops):
+        time.sleep(2)
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
+        if m:
+            return m.group(0)
+    proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+    return None
+
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
     if CF_TOKEN and USE_NAMED_TUNNEL:
@@ -3986,26 +4140,33 @@ def start_public_tunnel(url, log_path):
             print(open(log_path).read()[-2000:], flush=True)
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
-    else:
-        # Use quick tunnel for unique URL per model
-        subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                         stdout=fh, stderr=subprocess.STDOUT)
-        for _ in range(60):
-            time.sleep(2)
-            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-            if m:
-                return m.group(0)
-        return None
+    # Quick tunnels transiently return HTTP 429 (Cloudflare rate limit); retry
+    # with backoff instead of failing the whole kernel when the model is fine.
+    for attempt in range(1, 7):
+        print(f"quick tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
+    return None
 
 def start_tunnel(url, log_path):
-    fh = open(log_path, "w")
-    subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                     stdout=fh, stderr=subprocess.STDOUT)
-    for _ in range(60):
-        time.sleep(2)
-        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-        if m:
-            return m.group(0)
+    for attempt in range(1, 7):
+        print(f"control tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("control cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("control cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
     return None
 
 public_url = start_public_tunnel(f"http://127.0.0.1:{PORT}", CF_LOG)
@@ -4518,6 +4679,22 @@ STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
 # Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
 USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
+def _try_quick_tunnel(url, log_path, loops=30):
+    fh = open(log_path, "w")
+    proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
+                            stdout=fh, stderr=subprocess.STDOUT)
+    for _ in range(loops):
+        time.sleep(2)
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
+        if m:
+            return m.group(0)
+    proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+    return None
+
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
     if CF_TOKEN and USE_NAMED_TUNNEL:
@@ -4531,26 +4708,33 @@ def start_public_tunnel(url, log_path):
             print(open(log_path).read()[-2000:], flush=True)
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
-    else:
-        # Use quick tunnel for unique URL per model
-        subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                         stdout=fh, stderr=subprocess.STDOUT)
-        for _ in range(60):
-            time.sleep(2)
-            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-            if m:
-                return m.group(0)
-        return None
+    # Quick tunnels transiently return HTTP 429 (Cloudflare rate limit); retry
+    # with backoff instead of failing the whole kernel when the model is fine.
+    for attempt in range(1, 7):
+        print(f"quick tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
+    return None
 
 def start_tunnel(url, log_path):
-    fh = open(log_path, "w")
-    subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                     stdout=fh, stderr=subprocess.STDOUT)
-    for _ in range(60):
-        time.sleep(2)
-        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-        if m:
-            return m.group(0)
+    for attempt in range(1, 7):
+        print(f"control tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("control cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("control cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
     return None
 
 public_url = start_public_tunnel(f"http://127.0.0.1:{PORT}", CF_LOG)
@@ -5119,6 +5303,22 @@ STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
 # Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
 USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
+def _try_quick_tunnel(url, log_path, loops=30):
+    fh = open(log_path, "w")
+    proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
+                            stdout=fh, stderr=subprocess.STDOUT)
+    for _ in range(loops):
+        time.sleep(2)
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
+        if m:
+            return m.group(0)
+    proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+    return None
+
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
     if CF_TOKEN and USE_NAMED_TUNNEL:
@@ -5132,26 +5332,33 @@ def start_public_tunnel(url, log_path):
             print(open(log_path).read()[-2000:], flush=True)
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
-    else:
-        # Use quick tunnel for unique URL per model
-        subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                         stdout=fh, stderr=subprocess.STDOUT)
-        for _ in range(60):
-            time.sleep(2)
-            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-            if m:
-                return m.group(0)
-        return None
+    # Quick tunnels transiently return HTTP 429 (Cloudflare rate limit); retry
+    # with backoff instead of failing the whole kernel when the model is fine.
+    for attempt in range(1, 7):
+        print(f"quick tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
+    return None
 
 def start_tunnel(url, log_path):
-    fh = open(log_path, "w")
-    subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                     stdout=fh, stderr=subprocess.STDOUT)
-    for _ in range(60):
-        time.sleep(2)
-        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-        if m:
-            return m.group(0)
+    for attempt in range(1, 7):
+        print(f"control tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("control cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("control cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
     return None
 
 public_url = start_public_tunnel(f"http://127.0.0.1:{PORT}", CF_LOG)
@@ -5891,6 +6098,22 @@ STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
 # Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
 USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
+def _try_quick_tunnel(url, log_path, loops=30):
+    fh = open(log_path, "w")
+    proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
+                            stdout=fh, stderr=subprocess.STDOUT)
+    for _ in range(loops):
+        time.sleep(2)
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
+        if m:
+            return m.group(0)
+    proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+    return None
+
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
     if CF_TOKEN and USE_NAMED_TUNNEL:
@@ -5904,26 +6127,33 @@ def start_public_tunnel(url, log_path):
             print(open(log_path).read()[-2000:], flush=True)
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
-    else:
-        # Use quick tunnel for unique URL per model
-        subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                         stdout=fh, stderr=subprocess.STDOUT)
-        for _ in range(60):
-            time.sleep(2)
-            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-            if m:
-                return m.group(0)
-        return None
+    # Quick tunnels transiently return HTTP 429 (Cloudflare rate limit); retry
+    # with backoff instead of failing the whole kernel when the model is fine.
+    for attempt in range(1, 7):
+        print(f"quick tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
+    return None
 
 def start_tunnel(url, log_path):
-    fh = open(log_path, "w")
-    subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                     stdout=fh, stderr=subprocess.STDOUT)
-    for _ in range(60):
-        time.sleep(2)
-        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-        if m:
-            return m.group(0)
+    for attempt in range(1, 7):
+        print(f"control tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("control cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("control cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
     return None
 
 public_url = start_public_tunnel(f"http://127.0.0.1:{PORT}", CF_LOG)
@@ -6471,6 +6701,22 @@ STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
 # Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
 USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
+def _try_quick_tunnel(url, log_path, loops=30):
+    fh = open(log_path, "w")
+    proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
+                            stdout=fh, stderr=subprocess.STDOUT)
+    for _ in range(loops):
+        time.sleep(2)
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
+        if m:
+            return m.group(0)
+    proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+    return None
+
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
     if CF_TOKEN and USE_NAMED_TUNNEL:
@@ -6484,26 +6730,33 @@ def start_public_tunnel(url, log_path):
             print(open(log_path).read()[-2000:], flush=True)
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
-    else:
-        # Use quick tunnel for unique URL per model
-        subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                         stdout=fh, stderr=subprocess.STDOUT)
-        for _ in range(60):
-            time.sleep(2)
-            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-            if m:
-                return m.group(0)
-        return None
+    # Quick tunnels transiently return HTTP 429 (Cloudflare rate limit); retry
+    # with backoff instead of failing the whole kernel when the model is fine.
+    for attempt in range(1, 7):
+        print(f"quick tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
+    return None
 
 def start_tunnel(url, log_path):
-    fh = open(log_path, "w")
-    subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                     stdout=fh, stderr=subprocess.STDOUT)
-    for _ in range(60):
-        time.sleep(2)
-        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-        if m:
-            return m.group(0)
+    for attempt in range(1, 7):
+        print(f"control tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("control cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("control cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
     return None
 
 public_url = start_public_tunnel(f"http://127.0.0.1:{PORT}", CF_LOG)
@@ -7069,6 +7322,22 @@ STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
 # Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
 USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
+def _try_quick_tunnel(url, log_path, loops=30):
+    fh = open(log_path, "w")
+    proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
+                            stdout=fh, stderr=subprocess.STDOUT)
+    for _ in range(loops):
+        time.sleep(2)
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
+        if m:
+            return m.group(0)
+    proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+    return None
+
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
     if CF_TOKEN and USE_NAMED_TUNNEL:
@@ -7082,26 +7351,33 @@ def start_public_tunnel(url, log_path):
             print(open(log_path).read()[-2000:], flush=True)
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
-    else:
-        # Use quick tunnel for unique URL per model
-        subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                         stdout=fh, stderr=subprocess.STDOUT)
-        for _ in range(60):
-            time.sleep(2)
-            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-            if m:
-                return m.group(0)
-        return None
+    # Quick tunnels transiently return HTTP 429 (Cloudflare rate limit); retry
+    # with backoff instead of failing the whole kernel when the model is fine.
+    for attempt in range(1, 7):
+        print(f"quick tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
+    return None
 
 def start_tunnel(url, log_path):
-    fh = open(log_path, "w")
-    subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                     stdout=fh, stderr=subprocess.STDOUT)
-    for _ in range(60):
-        time.sleep(2)
-        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-        if m:
-            return m.group(0)
+    for attempt in range(1, 7):
+        print(f"control tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("control cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("control cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
     return None
 
 public_url = start_public_tunnel(f"http://127.0.0.1:{PORT}", CF_LOG)
@@ -7622,6 +7898,22 @@ STATIC_URL = "__STATIC_URL__" or os.environ.get("CLUSTER_URL", "")
 # Set USE_NAMED_TUNNEL=1 in env to force static URL (single model only)
 USE_NAMED_TUNNEL = os.environ.get("USE_NAMED_TUNNEL", "0") == "1"
 
+def _try_quick_tunnel(url, log_path, loops=30):
+    fh = open(log_path, "w")
+    proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
+                            stdout=fh, stderr=subprocess.STDOUT)
+    for _ in range(loops):
+        time.sleep(2)
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
+        if m:
+            return m.group(0)
+    proc.kill()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+    return None
+
 def start_public_tunnel(url, log_path):
     fh = open(log_path, "w")
     if CF_TOKEN and USE_NAMED_TUNNEL:
@@ -7635,26 +7927,33 @@ def start_public_tunnel(url, log_path):
             print(open(log_path).read()[-2000:], flush=True)
             raise RuntimeError("named cloudflared tunnel exited immediately")
         return STATIC_URL or "https://ai.883742.xyz"
-    else:
-        # Use quick tunnel for unique URL per model
-        subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                         stdout=fh, stderr=subprocess.STDOUT)
-        for _ in range(60):
-            time.sleep(2)
-            m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-            if m:
-                return m.group(0)
-        return None
+    # Quick tunnels transiently return HTTP 429 (Cloudflare rate limit); retry
+    # with backoff instead of failing the whole kernel when the model is fine.
+    for attempt in range(1, 7):
+        print(f"quick tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
+    return None
 
 def start_tunnel(url, log_path):
-    fh = open(log_path, "w")
-    subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
-                     stdout=fh, stderr=subprocess.STDOUT)
-    for _ in range(60):
-        time.sleep(2)
-        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
-        if m:
-            return m.group(0)
+    for attempt in range(1, 7):
+        print(f"control tunnel attempt {attempt}/6 ...", flush=True)
+        got = _try_quick_tunnel(url, log_path)
+        if got:
+            return got
+        tail = open(log_path).read()[-1200:]
+        if "429" in tail and "Tunnelstore" in tail:
+            print("control cloudflared rate-limited (429) - backing off and retrying...", flush=True)
+        else:
+            print("control cloudflared log tail:", tail[-600:], flush=True)
+        time.sleep(20 * attempt)  # backoff 20s, 40s, 60s, ...
     return None
 
 public_url = start_public_tunnel(f"http://127.0.0.1:{PORT}", CF_LOG)

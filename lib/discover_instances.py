@@ -313,9 +313,53 @@ def main():
         global_cfg_dir = os.path.expanduser("~/.config/opencode")
         os.makedirs(global_cfg_dir, exist_ok=True)
         global_cfg = os.path.join(global_cfg_dir, "opencode.json")
+
+        # MERGE instead of overwrite: the global config also holds the user's
+        # own providers (e.g. the Dahl provider their agent runs on). A full
+        # overwrite drops those, so e.g. "DeepSeek V4 Flash (Dahl)" flips to
+        # "(unavailable)" the moment a cluster tunnel is (re)configured.
+        existing = {}
+        if os.path.exists(global_cfg):
+            try:
+                with open(global_cfg) as f:
+                    existing = json.load(f)
+            except Exception as e:
+                print(f"  warn: could not read existing {global_cfg}: {e}", file=sys.stderr)
+                existing = {}
+
+        merged = cfg if not isinstance(existing, dict) else {}
+        if isinstance(existing, dict):
+            # Preserve every top-level key, then layer cluster settings on top.
+            merged.update(existing)
+            # Providers: drop stale cluster-* entries, keep everything else,
+            # then apply the freshly discovered cluster instances.
+            providers = {}
+            for pk, pv in existing.get("provider", {}).items():
+                if pk.startswith("cluster-"):
+                    continue
+                providers[pk] = pv
+            for pk, pv in cfg.get("provider", {}).items():
+                providers[pk] = pv
+            merged["provider"] = providers
+            # Cluster-tuned top-level settings.
+            for k in ("compaction",):
+                if k in cfg:
+                    merged[k] = cfg[k]
+            if "mcp" in cfg:
+                merged.setdefault("mcp", {})
+                if isinstance(merged["mcp"], dict):
+                    merged["mcp"].update(cfg["mcp"])
+                else:
+                    merged["mcp"] = cfg["mcp"]
+            # Default model: first cluster instance (the launched agent targets
+            # the tunneled model); user can switch back to e.g. Dahl in-picker.
+            if cfg.get("model"):
+                merged["model"] = cfg["model"]
+
         with open(global_cfg, "w") as f:
-            json.dump(cfg, f, indent=2)
-        print(f"  wrote GLOBAL config: {global_cfg}")
+            json.dump(merged, f, indent=2)
+        kept = len(existing.get("provider", {}))
+        print(f"  merged GLOBAL config (preserved {kept} existing provider(s)): {global_cfg}")
 
     print(f"wrote {cfg_file}")
     print(f"  Found {len(instances)} running instance(s):")
