@@ -31,12 +31,14 @@ CFG = {
     "__CTX__": "131072",
     "__NGL__": "99",
     "__SPLIT_MODE__": "layer",
-    "__EXTRA_ARGS__": "-b 512 -ub 512 -fa on",
+    # Speed: KV-cache q8 quant cuts decode cache bandwidth, big batch for
+    # prefill, prompt cache-reuse makes agent resends ~free.
+    "__EXTRA_ARGS__": "-b 2048 -ub 1024 -fa on -ctk q8_0 -ctv q8_0 --cache-reuse 256",
     "__FLASH_ATTN__": "on",
 
-    # --- networking ---
-    "__PORT__": "8080",
-    "__CTL_PORT__": "8081",
+    # --- networking (avoid 8080/8081/8090-92 ranges used by other services) ---
+    "__PORT__": "8097",
+    "__CTL_PORT__": "8098",
     "__SERVE_MINUTES__": "660",
 
     # --- optional vision projector (mmproj) ---
