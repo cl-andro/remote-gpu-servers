@@ -296,9 +296,10 @@ looks like this instead of 32k-of-prompt:
 | safety margin | 512 | reserved |
 | **prompt budget** | **~24k** | `limit.context` |
 
-Automatic compaction is enabled (`compaction.auto`), triggers with 20% free
-(`compaction.buffer`) and, on small windows, prepares the summary in the
-background so the session does not stall for a minute of prefill.
+Automatic compaction is enabled (`compaction.auto`), triggers with 15% free
+(`compaction.buffer`) — i.e. when a session reaches **85% of that model's own
+window**, and on small windows the summary is prepared in the background so
+the session does not stall for a minute of prefill.
 
 > **Check your global config.** A `~/.config/opencode/opencode.jsonc` containing
 > the V1 pair `"compaction": {"auto": false, "prune": true}` disables summaries
@@ -312,7 +313,7 @@ Tune it without editing the script:
 ```bash
 CLUSTER_MAX_OUTPUT=4096   ./bin/cluster <project> agent   # smaller replies, more history
 CLUSTER_COMPACT_KEEP=8000 ./bin/cluster <project> agent   # keep more recent turns verbatim
-CLUSTER_COMPACT_BUFFER=30% ./bin/cluster <project> agent  # compact earlier
+CLUSTER_COMPACT_BUFFER=10% ./bin/cluster <project> agent  # wait until 90% full (default 15% = 85%)
 CLUSTER_BG_COMPACTION=0   ./bin/cluster <project> agent   # disable experimental background summaries
 CLUSTER_COMPACT_MODEL=openai/gpt-5-mini ./bin/cluster <project> agent  # summarize with another provider
 ```

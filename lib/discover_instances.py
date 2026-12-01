@@ -294,7 +294,12 @@ def main():
     # ---- Compaction tuning (based on largest project ctx) ----
     max_ctx = max((p["ctx"] for p in projects), default=32768)
     auto_compact = os.environ.get("CLUSTER_AUTO_COMPACT", "1") != "0"
-    buffer = os.environ.get("CLUSTER_COMPACT_BUFFER") or "50%"
+    # buffer = share of the model's OWN window kept free before auto-compaction.
+    # "15%" => compact once a session reaches 85% of that model's window
+    # (each model has its own window, so one value scales per model). This is
+    # opencode's own default. Override per-session with CLUSTER_COMPACT_BUFFER,
+    # e.g. "10%" = compact at 90% full, "5%" = compact at 95% full.
+    buffer = os.environ.get("CLUSTER_COMPACT_BUFFER") or "15%"
     keep = int(os.environ.get("CLUSTER_COMPACT_KEEP") or max(2000, min(15000, max_ctx // 4)))
 
     cfg = {
