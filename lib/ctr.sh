@@ -49,6 +49,11 @@ CLIENT="$ROOT/lib/cluster.py"
 ACTIVE_ACCOUNT_IDX="$(cat "$ROOT/.active_account" 2>/dev/null || echo 1)"
 URL_FILE_ACCOUNT="$PROJECT/url${ACTIVE_ACCOUNT_IDX}.txt"
 STOP_URL_FILE_ACCOUNT="$PROJECT/stop_url${ACTIVE_ACCOUNT_IDX}.txt"
+# Central per-account state (read by lib/tunnel_proxy.py per subdomain)
+ACCOUNT_STATE_DIR="$ROOT/.tunnel_state"
+mkdir -p "$ACCOUNT_STATE_DIR"
+ACCOUNT_STATE_URL="$ACCOUNT_STATE_DIR/acc${ACTIVE_ACCOUNT_IDX}.url"
+ACCOUNT_STATE_KERNEL="$ACCOUNT_STATE_DIR/acc${ACTIVE_ACCOUNT_IDX}.kernel"
 # Fall back to legacy files for backwards compatibility
 URL_FILE_LEGACY="$PROJECT/url.txt"
 STOP_URL_FILE_LEGACY="$PROJECT/stop_url.txt"
@@ -127,6 +132,15 @@ extract_url() {
     | tail -1
 }
 
+# Persist the live URL both in the project file and the central per-account
+# state that the subdomain proxies (8081-8084) read.
+publish_url() {
+  local url="$1"
+  echo "$url" | tee "$URL_FILE"
+  printf '%s' "$url" > "$ACCOUNT_STATE_URL"
+  printf '%s' "$KERNEL" > "$ACCOUNT_STATE_KERNEL"
+}
+
 # Pull the full STOP_URL (control tunnel + secret path) out of the logs.
 extract_stop_url() {
   local target="$1"
@@ -177,7 +191,7 @@ case "$CMD" in
       echo "no tunnel URL yet; keep watching with ./bin/cluster <project> follow" >&2
       exit 1
     fi
-    echo "$URL" | tee "$URL_FILE"
+    publish_url "$URL"
     # Auto-start tunnel stack if Cloudflare token configured
     if grep -q "^CLOUDFLARE_TUNNEL_TOKEN=" "$ROOT/.env" 2>/dev/null; then
         echo "Starting Cloudflare tunnel stack for custom domain..."
@@ -200,7 +214,7 @@ case "$CMD" in
       echo "or watch startup with:             ./bin/cluster $(basename "$PROJECT") follow" >&2
       exit 1
     fi
-    echo "$URL" | tee "$URL_FILE"
+    publish_url "$URL"
     ;;
   status)
     kaggle kernels status "$KERNEL" 2>/dev/null | tail -1
@@ -246,6 +260,8 @@ PY
         *COMPLETE*|*ERROR*|*CANCEL*)
           echo "Stopped: $STATE"
           echo "GPU released."
+          # Clear central account state (kernel no longer live)
+          rm -f "$ACCOUNT_STATE_URL" "$ACCOUNT_STATE_KERNEL" 2>/dev/null || true
           # Stop tunnel stack if running
           if grep -q "^CLOUDFLARE_TUNNEL_TOKEN=" "$ROOT/.env" 2>/dev/null; then
               "$ROOT/lib/stop_tunnel_stack.sh" "$PROJECT"

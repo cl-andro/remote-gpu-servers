@@ -16,6 +16,8 @@
 #   ./bin/cluster accounts             show multi-account pool status
 #   ./bin/cluster switch <1-4>         manually switch active Kaggle account
 #   ./bin/cluster rotate               rotate to next available account
+#   ./bin/cluster refresh              regenerate opencode config for ALL models
+#                                     (running+idle, per-account subdomains)
 #   ./global-run.sh [model] [dir]      launch opencode globally (works from any directory)
 #
 # opencode is NOT vendored here: the agent step uses your installed `opencode`
@@ -91,6 +93,23 @@ case "$cmd" in
     exit 0 ;;
   rotate)
     python3 "$POOL_HELPER" rotate "${2:-}"
+    exit 0 ;;
+  refresh)
+    # Regenerate opencode config for ALL models (running+idle), then reload.
+    # Picks the first LLM project as primary anchor.
+    PRIMARY=""
+    for p in $(projects); do
+      if python3 "$ROOT/lib/get_model_type.py" "$ROOT/$p" 2>/dev/null | grep -qiE 'llm|coder'; then
+        PRIMARY="$p"; break
+      fi
+    done
+    [[ -n "$PRIMARY" ]] || PRIMARY="$(projects | head -1)"
+    CFG="$ROOT/.opencode/opencode.json"
+    mkdir -p "$(dirname "$CFG")"
+    MODEL_TYPE=$(python3 "$ROOT/lib/get_model_type.py" "$ROOT/$PRIMARY" 2>/dev/null || echo llm)
+    python3 "$ROOT/lib/discover_instances.py" "$ROOT/$PRIMARY" "$CFG" false "$MODEL_TYPE" --global
+    opencode reload >/dev/null 2>&1 || true
+    echo "opencode config refreshed - models are ready in the picker."
     exit 0 ;;
 esac
 
