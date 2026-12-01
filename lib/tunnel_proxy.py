@@ -73,9 +73,9 @@ class TunnelProxy:
     async def update_target(self):
         try:
             url = self._read_url()
-            if url and url != self.target_url:
-                self.target_url = url
-                print(f"[Proxy acc{ACCOUNT}] Target updated: {self.target_url}", flush=True)
+            if url != self.target_url:
+                self.target_url = url or None
+                print(f"[Proxy acc{ACCOUNT}] Target updated: {self.target_url or 'NONE (no live kernel)'}", flush=True)
         except Exception as e:
             print(f"[Proxy acc{ACCOUNT}] Error reading URL file: {e}", flush=True)
 
@@ -126,12 +126,20 @@ class TunnelProxy:
                 data=body,
                 allow_redirects=False,
             ) as resp:
-                resp_body = await resp.read()
                 resp_headers = {}
                 for k, v in resp.headers.items():
                     if k.lower() not in ["transfer-encoding", "connection", "content-encoding", "content-length"]:
                         resp_headers[k] = v
-                return web.Response(body=resp_body, status=resp.status, headers=resp_headers)
+                # STREAM the response through (SSE / chat completions) instead of
+                # buffering it all: buffering until resp.read() completes means
+                # opencode sees the WHOLE reply (incl. the thinking block) only
+                # after generation finishes. Streaming forwards tokens live.
+                resp_stream = web.StreamResponse(status=resp.status, headers=resp_headers)
+                await resp_stream.prepare(request)
+                async for chunk in resp.content.iter_chunked(4096):
+                    await resp_stream.write(chunk)
+                await resp_stream.write_eof()
+                return resp_stream
         except asyncio.TimeoutError:
             print(f"[Proxy acc{ACCOUNT}] Timeout forwarding to {target}", flush=True)
             return web.Response(text="Proxy error: upstream timeout", status=504)
