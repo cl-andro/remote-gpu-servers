@@ -18,21 +18,21 @@ CFG = {
     "__LLAMA_BUILD__": "b12676",
 
     # --- runtime ---
-    "__CTX__": "131072",
+    "__CTX__": "32768",          # safe for dual 15GB T4 with KV-quant + big batch
     "__NGL__": "99",
     "__SPLIT_MODE__": "layer",
-    "__EXTRA_ARGS__": "-b 512 -ub 512 -fa on",
+    "__EXTRA_ARGS__": "-b 2048 -ub 1024 -fa on -ctk q8_0 -ctv q8_0 --cache-reuse 256",
     "__FLASH_ATTN__": "on",
 
-    # --- networking ---
-    "__PORT__": "8080",
-    "__CTL_PORT__": "8081",
+    # --- networking (avoid 8080/8081 which collide with other local services) ---
+    "__PORT__": "8090",
+    "__CTL_PORT__": "8091",
     "__SERVE_MINUTES__": "660",
 
-    # --- vision projector ---
-    "__MMPROJ_REPO__": "mradermacher/Qwen3.8-40B-Ultimate-Heretic-Uncensored-GGUF",
-    "__MMPROJ_FILE__": "mmproj-Qwen3.8-40B-Ultimate-Heretic-Uncensored-F16.gguf",
-    "__MMPROJ_SIZE_GB__": "0.64",
+    # --- vision projector (file not present in the -i1 repo -> disabled) ---
+    "__MMPROJ_REPO__": "",
+    "__MMPROJ_FILE__": "",
+    "__MMPROJ_SIZE_GB__": "",
     "__DRAFT_FILE__": "",
     "__DRAFT_SIZE_GB__": "",
 }
