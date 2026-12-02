@@ -20,12 +20,12 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 try:
-    from aiohttp import web, ClientSession, ClientTimeout
+    from aiohttp import web, ClientSession, ClientTimeout, TCPConnector
 except ImportError:
     print("Installing aiohttp...")
     import subprocess
     subprocess.check_call([sys.executable, "-m", "pip", "install", "aiohttp", "--break-system-packages"])
-    from aiohttp import web, ClientSession, ClientTimeout
+    from aiohttp import web, ClientSession, ClientTimeout, TCPConnector
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -116,8 +116,22 @@ class TunnelProxy:
         body = await request.read()
 
         if self.session is None:
-            self.session = ClientSession(timeout=ClientTimeout(total=300))
+            connector = TCPConnector(
+                force_close=True,
+                enable_cleanup_closed=True,
+                ttl_dns_cache=60,
+            )
+            self.session = ClientSession(
+                connector=connector,
+                timeout=ClientTimeout(total=None, sock_connect=30, sock_read=1200),
+            )
 
+        strip_resp_headers = {
+            "transfer-encoding", "connection", "content-encoding", "content-length",
+            "cf-ray", "cf-cache-status", "server", "alt-svc", "nel", "report-to", "x-robots-tag",
+        }
+        prepared = False
+        resp_stream = None
         try:
             async with self.session.request(
                 method=request.method,
@@ -126,25 +140,41 @@ class TunnelProxy:
                 data=body,
                 allow_redirects=False,
             ) as resp:
-                resp_headers = {}
-                for k, v in resp.headers.items():
-                    if k.lower() not in ["transfer-encoding", "connection", "content-encoding", "content-length"]:
-                        resp_headers[k] = v
-                # STREAM the response through (SSE / chat completions) instead of
-                # buffering it all: buffering until resp.read() completes means
-                # opencode sees the WHOLE reply (incl. the thinking block) only
-                # after generation finishes. Streaming forwards tokens live.
+                resp_headers = {
+                    k: v for k, v in resp.headers.items()
+                    if k.lower() not in strip_resp_headers
+                }
+                is_sse = "text/event-stream" in resp.headers.get("Content-Type", "").lower()
+                if is_sse:
+                    resp_headers.setdefault("Cache-Control", "no-cache")
+                    resp_headers.setdefault("X-Accel-Buffering", "no")
+                # Forward chunks immediately (iter_any) so neither SSE deltas nor
+                # cloudflared downstream connections stall waiting on 4KB fills.
                 resp_stream = web.StreamResponse(status=resp.status, headers=resp_headers)
                 await resp_stream.prepare(request)
-                async for chunk in resp.content.iter_chunked(4096):
-                    await resp_stream.write(chunk)
+                prepared = True
+                async for chunk in resp.content.iter_any():
+                    if chunk:
+                        await resp_stream.write(chunk)
                 await resp_stream.write_eof()
                 return resp_stream
         except asyncio.TimeoutError:
             print(f"[Proxy acc{ACCOUNT}] Timeout forwarding to {target}", flush=True)
+            if prepared and resp_stream is not None:
+                try:
+                    await resp_stream.write_eof()
+                except Exception:
+                    pass
+                return resp_stream
             return web.Response(text="Proxy error: upstream timeout", status=504)
         except Exception as e:
             print(f"[Proxy acc{ACCOUNT}] Error: {type(e).__name__}: {e}", flush=True)
+            if prepared and resp_stream is not None:
+                try:
+                    await resp_stream.write_eof()
+                except Exception:
+                    pass
+                return resp_stream
             return web.Response(text=f"Proxy error: {e}", status=502)
 
     async def start(self):

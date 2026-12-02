@@ -34,6 +34,11 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | [`janus-pro-7b/`](janus-pro-7b/) | Janus-Pro-7B (DeepSeek) | 7B Unified Multimodal | 14.0 GB | DeepSeek | Instruction-driven visual generation & multimodal reasoning |
 | [`sdxl-turbo/`](sdxl-turbo/) | SDXL-Turbo | 3.5B ADD (FP16) | 6.0 GB | 1 step | Instant real-time text-to-image (~1.5s/img) |
 
+### 🎬 Video Generation (image-to-video)
+| Project | Model | Type | Size | Frames / Steps | Best for |
+| --- | --- | --- | --- | --- | --- |
+| [`sana-wm-bidirectional/`](sana-wm-bidirectional/) | SANA-WM bidirectional (Efficient-Large-Model) | 1.6B DiT world model Stage-1 (DiT 10.65 GB + VAE 2.44 GB, refiner skipped) | 13.1 GB | 81 / 40 | 🎥 6-DoF camera-controlled 704×1280 clips from a still image (WASD/IJKL DSL or c2w `.npy`) |
+
 ### 🎨 Stable Diffusion Checkpoints (stable-diffusion.cpp)
 | Project | Model | Base | Size | Steps | Best for |
 | --- | --- | --- | --- | --- | --- |
@@ -67,6 +72,8 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | [`qwen3.8-27b/`](qwen3.8-27b/) | Qwen3.8-27B (Alibaba) | Dense 27B + vision (UD-Q4_K_XL) | 18.5 GB | 32k | 👁️ Hybrid linear-attention dense vision-language & reasoning |
 | [`daisyrose-27b/`](daisyrose-27b/) | DaisyRose-27B (RadixArk) | Dense 27B + vision (Q4_K_XL) | 18.6 GB | 64k | 🏆 RL-trained reasoning, coding, agent tasks, vision |
 | [`inkling-2-mini/`](inkling-2-mini/) | Inkling-2-Mini (Thinking Machines) | Looped MoE 26B / 3.4B active + vision (UD-Q4_K_XL) | 17.6 GB | 1M | 🧠 Looped MoE, 48 layer applications, SOTA coding/agent |
+| [`inkling-2-mini-uncensored/`](inkling-2-mini-uncensored/) | Inkling-2-Mini-Uncensored (Abiray) | Looped MoE 26B via Scream-P100 `ink2` engine (NVFP4+Q8_0) | 17.6 GB | 256k | 🔓 Abliterated, 0/32 refusals, ~91–97 tok/s on the `ink2` engine |
+| [`inkling-2-mini-3d-coder/`](inkling-2-mini-3d-coder/) | Inkling-2-Mini-3D-Coder (ccore) | Looped MoE 26B via Scream-P100 `ink2` engine (NVFP4+Q8_0) | 17.6 GB | 256k | 🧊 Three.js scene generation, ~35% fewer output tokens |
 | [`sensenova-loop-9b/`](sensenova-loop-9b/) | SenseNova-Loop-9B (SenseNova) | Looped 9B + vision (Q4_K_M) | 5.5 GB | 512k | 🔄 Looped architecture, 56 layer executions, 3D/SVG/web gen |
 | [`qwen2.5-vl-7b/`](qwen2.5-vl-7b/) | Qwen2.5-VL-7B-Instruct | 7B + mmproj F16 | 5.6 GB | 32k | Scanned documents, OCR, charts & screen grounding |
 | [`minicpm-v-2_6/`](minicpm-v-2_6/) | MiniCPM-V-2.6 | 8B + mmproj F16 | 5.3 GB | 32k | High-res table extraction & multi-image comparison |
@@ -87,6 +94,7 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | [`mistral-nemo-12b/`](mistral-nemo-12b/) | Mistral-Nemo-Instruct | Dense 12.2B (Q4_K_M) | 7.0 GB | 65k | 128k long-doc synthesis & Tekken multilingual tokenizer |
 | [`diffusiongemma-26b-a4b/`](diffusiongemma-26b-a4b/) | DiffusionGemma-26B-A4B (Google) | Diffusion MoE 26B / 3.8B active (Q4_K_M) | 16.8 GB | 16k (256k native) | ⚡ Block diffusion: 256-token canvas denoised 48 steps (llama.cpp fork build), MoE efficiency |
 | [`qwen3.6-35b-a3b/`](qwen3.6-35b-a3b/) | Qwen3.6-35B-A3B (Alibaba) | MoE 35B / 3B active + vision (UD-Q3_K_M) | 17.5 GB | 131k (256k native) | 🏆 Newest Qwen MoE, vision, tool calling, agentic workflows |
+| [`looped-qwen3.8-27b/`](looped-qwen3.8-27b/) | Looped-Qwen3.8-27B (sliderforthewin) | Frozen 27B + looped gated-workspace adapter, **vLLM plugin** | 48 GB+ VRAM | 80k | 🔁 Inkling-style looping on Qwen (⚠️ needs 48 GB+ VRAM; not runnable on T4) |
 
 > Adding another model is a folder with a `kernel_config.py`, a
 > `kernel-metadata.json`, and a `ctr.sh` wrapper — copy any project folder and
@@ -172,6 +180,51 @@ Roll it forward by bumping `__DIFF_COMMIT__` / `__DIFF_REF__` in
 `diffusiongemma-26b-a4b/kernel_config.py` (or `DEFAULTS_DIFFUSION` in
 `lib/make_kernel.py`); switch GPU families by editing `__CUDA_ARCHS__`.
 
+### Scream-P100 `ink2` runtime (Inkling 2 Mini)
+
+`inkling-2-mini-uncensored/` and `inkling-2-mini-3d-coder/` run on the
+**Scream-P100 `ink2` engine** (`lib/ink2_cells.py`), a bespoke CUDA engine
+(not llama.cpp, not Strata) written for Inkling 2's looped MoE. Upstream llama.cpp
+decodes Inkling at ~13 tok/s on two 16 GB cards; `ink2` keeps the whole model in
+VRAM and writes at ~91–97 tok/s with DSpark drafts. Its GGUF reader only accepts
+the **NVFP4 / Q8_0 / Q4_0 / IQ4_NL / IQ3_XXS / F16 / F32** tensor types, so the
+fine-tune K-quant GGUFs cannot load through it — these projects serve the
+engine-native Xylolabs NVFP4+Q8_0 layout and link the fine-tunes' Q8_0 exports.
+
+Because `ink2` ships prebuilt only for P100 (sm_60), the notebook **rebuilds it
+for Kaggle's T4 (sm_75)** with the notebook's own `nvcc`, then serves the same
+OpenAI-compatible API, Cloudflare tunnels and `bin/cluster` flow as every other
+project.
+
+`looped-qwen3.8-27b/` runs on **vLLM + the `vllm_looped_qwen38` plugin**
+(`lib/vllm_cells.py`) — there is no GGUF for it, and its frozen 27B base needs
+48 GB+ VRAM, so it is **not runnable on Kaggle T4** (fails fast with a clear
+message; see its README for the hardware requirement).
+
+### SANA-WM world-model runtime (image-to-video)
+
+`sana-wm-bidirectional/` is a **video generator**, not a chat model
+(`lib/sana_wm_cells.py`). It clones [`NVlabs/Sana`](https://github.com/NVlabs/Sana)
+pinned to the SANA-WM initial-release commit (`40151c81`, the code the
+`multimodalart/sana-wm` Space vendors), installs the Space's deps (mmcv 1.7.2
+with `--no-build-isolation`, a stubbed flash-attn, pi3 for intrinsics), and
+downloads **only the Stage-1 artefacts** (DiT 10.65 GB + LTX-2 VAE 2.44 GB) —
+the ~84 GB refiner sub-tree is skipped because it cannot fit two T4s. It then
+builds `SanaWMPipeline(..., refiner=None, offload_vae=True)` (gemma text
+encoder moved to GPU 2 when a second card is present) and serves a job-based
+video API: `POST /v1/videos/generations`, `GET /v1/videos/{id}`,
+`GET /video/{id}.mp4`, `/v1/videos/last`, plus a WASD/IJKL web UI, behind the
+standard two Cloudflare tunnels.
+
+Drive it from your PC with the new `video` subcommand:
+
+```bash
+../bin/cluster sana-wm-bidirectional up
+../bin/cluster sana-wm-bidirectional video \
+  "slow dolly-in through a misty forest" \
+  --image photo.png --action w-40,jw-24,w-40 -o clip.mp4
+```
+
 ## Quick start
 
 ```bash
@@ -210,6 +263,7 @@ cd qwen3-coder-30b
 | `test` | health check + a sample chat through the tunnel |
 | `bench` | measure prefill/decode tok/s, prefix-cache and GPU offload from the server log |
 | `chat` `stream` `repl` `tools` `props` `models` `slots` `tokenize` `raw` | passthrough to the stdlib client |
+| `gen` • `parse` • `tts` • `video` | image generation / OCR / TTS / image-to-video passthroughs (`video` needs the SANA-WM project) |
 | `stop` | ask the kernel to exit, then wait for `COMPLETE` |
 | `stop-url` | print/cache the current stop URL |
 | `output` | download the run's output files |

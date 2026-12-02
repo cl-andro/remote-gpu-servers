@@ -41,6 +41,7 @@ NON_CHAT_TYPES = {
     "flux", "flux-face", "sdxl", "diffusion", "sd-checkpoint", "omnigen",
     "janus", "zimage", "parse", "ming-tts", "ming", "unlimited-ocr-2",
     "xiaomi-ocr-0", "image", "tts", "edge0", "edge0-completion",
+    "sana-wm", "sana_wm", "video", "world-model", "image-to-video",
 }
 
 
@@ -270,8 +271,9 @@ def main():
             },
         }
 
-    # ---- Default model: prefer the launched (primary) project if running,
-    #      else any running instance, else leave untouched (keep e.g. Dahl) ----
+    # ---- Default model: always use the primary (requested) project in the
+    #      project-local config. For the global config (--global), prefer a
+    #      running instance so the default works immediately.
     primary_meta = None
     for p in projects:
         if p["path"] == primary_project:
@@ -279,17 +281,15 @@ def main():
             break
 
     default_model = None
-    if running_instances:
-        # Prefer primary if it is among running instances
-        for inst in running_instances:
-            if primary_meta and inst["dir"] == primary_meta["dir"]:
-                default_model = f"{inst['provider']}/{inst['model_id']}"
-                break
-        if not default_model:
-            inst = running_instances[0]
-            default_model = f"{inst['provider']}/{inst['model_id']}"
-    elif primary_meta:
+    # Project config: always default to the requested project (even if idle).
+    # Global config: prefer a running instance for immediate usability.
+    is_global = write_global
+    if primary_meta:
         default_model = f"cluster-{primary_meta['dir']}-acc{primary_meta['acc']}/{primary_meta['alias']}-acc{primary_meta['acc']}"
+    elif running_instances:
+        # Fallback: first running instance (global only; project case handled above)
+        inst = running_instances[0]
+        default_model = f"{inst['provider']}/{inst['model_id']}"
 
     # ---- Compaction tuning (based on largest project ctx) ----
     max_ctx = max((p["ctx"] for p in projects), default=32768)
