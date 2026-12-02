@@ -689,16 +689,18 @@ if not os.path.exists(CF):
                    check=True)
     os.chmod(CF, 0o755)
 
-def _try_quick_tunnel(url, log_path, loops=90):
+def _try_quick_tunnel(url, log_path, loops=180):
     fh = open(log_path, "w")
     proc = subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
                             stdout=fh, stderr=subprocess.STDOUT)
-    for _ in range(loops):
+    for attempt in range(loops):
         time.sleep(2)
         m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com",
                       open(log_path).read())
         if m:
             return m.group(0)
+        if attempt % 30 == 29:
+            print(f"  ... still waiting for tunnel ({attempt+1}/{loops})", flush=True)
     proc.kill()
     return None
 

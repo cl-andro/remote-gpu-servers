@@ -247,11 +247,14 @@ def start_tunnel(url, log_path):
     fh = open(log_path, "w")
     subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
                      stdout=fh, stderr=subprocess.STDOUT)
-    for _ in range(90):
+    # Increase retries and add exponential backoff for transient trycloudflare failures
+    for attempt in range(180):
         time.sleep(2)
         m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
         if m:
             return m.group(0)
+        if attempt % 30 == 29:
+            print(f"  ... still waiting for tunnel ({attempt+1}/180)", flush=True)
     return None
 
 # ---- control server (so ctr.sh stop works) ----

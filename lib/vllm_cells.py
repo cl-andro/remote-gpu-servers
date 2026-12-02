@@ -63,7 +63,7 @@ print("vllm + plugin installed", flush=True)
 
 CELL_VLLM_SERVE = r'''
 # --- Cell 3: serve Qwen3.8-27B through vLLM + the plugin + tunnels ----------
-import os, re, subprocess, time, urllib.request, json, threading, http.server, sys
+import os, re, subprocess, time, urllib.request, json, threading, http.server, sys, shlex
 
 PORT = int("__PORT__")
 CTL_PORT = int("__CTL_PORT__")
@@ -71,7 +71,7 @@ SERVE_MINUTES = int("__SERVE_MINUTES__")
 MODEL_REPO = "__MODEL_REPO__"
 MODEL_ALIAS = "__MODEL_ALIAS__"
 MAX_MODEL_LEN = int("__MAX_MODEL_LEN__" or "81920")
-EXTRA_ARGS = "__VLLM_EXTRA_ARGS__".split()
+EXTRA_ARGS = shlex.split("__VLLM_EXTRA_ARGS__") if "__VLLM_EXTRA_ARGS__" else []
 
 WORK = "/kaggle/temp/run"
 os.makedirs(WORK, exist_ok=True)
@@ -95,11 +95,13 @@ def start_tunnel(url, log_path):
     fh = open(log_path, "w")
     subprocess.Popen([CF, "tunnel", "--no-autoupdate", "--url", url],
                      stdout=fh, stderr=subprocess.STDOUT)
-    for _ in range(90):
+    for attempt in range(180):
         time.sleep(2)
         m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open(log_path).read())
         if m:
             return m.group(0)
+        if attempt % 30 == 29:
+            print(f"  ... still waiting for tunnel ({attempt+1}/180)", flush=True)
     return None
 
 # ---- control server ----
