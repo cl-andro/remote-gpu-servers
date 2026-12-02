@@ -130,6 +130,7 @@ def llama_server_path():
 
 # Determine asset naming convention based on repo
 is_prism = "PrismML" in LLAMA_CPP_REPO
+is_unsloth = "unslothai" in LLAMA_CPP_REPO
 if is_prism:
     # PrismML naming: llama-prism-<build>-bin-linux-cuda-12.8-x64.tar.gz
     # But LLAMA_BUILD already contains "prism-" prefix, so use it directly
@@ -137,15 +138,25 @@ if is_prism:
     build_suffix = LLAMA_BUILD.replace("prism-", "")  # Remove prism- prefix if present
     MAIN_ASSET = f"llama-prism-{build_suffix}-bin-linux-cuda-12.8-x64.tar.gz"
     CUDA_ASSET = ""  # No separate cudart for PrismML
+    ASSET_PAIRS = [(BASE, MAIN_ASSET)]
+elif is_unsloth:
+    # Unsloth prebuilt naming: app-<tag>-linux-x64-cuda12-older.tar.gz (targets sm_70..sm_89 incl. T4 sm_75).
+    # CUDA runtime libs are omitted from Unsloth archives, so pair with matching ggml-org cudart.
+    upstream_tag = LLAMA_BUILD.split("-")[0]
+    MAIN_ASSET = f"app-{LLAMA_BUILD}-linux-x64-cuda12-older.tar.gz"
+    CUDA_ASSET = f"cudart-llama-{upstream_tag}-bin-ubuntu-cuda-12.8-x64.tar.gz"
+    CUDA_BASE = f"https://github.com/ggml-org/llama.cpp/releases/download/{upstream_tag}"
+    ASSET_PAIRS = [(BASE, MAIN_ASSET), (CUDA_BASE, CUDA_ASSET)]
 else:
     # ggml-org naming: llama-<build>-bin-ubuntu-cuda-12.8-x64.tar.gz
     MAIN_ASSET = f"llama-{LLAMA_BUILD}-bin-ubuntu-cuda-12.8-x64.tar.gz"
     CUDA_ASSET = f"cudart-llama-{LLAMA_BUILD}-bin-ubuntu-cuda-12.8-x64.tar.gz"
+    ASSET_PAIRS = [(BASE, MAIN_ASSET), (BASE, CUDA_ASSET)]
 
 
 if not llama_server_path():
     # 1. Check attached Kaggle datasets for prebuilt archives or binaries
-    for asset in (MAIN_ASSET, CUDA_ASSET):
+    for _, asset in ASSET_PAIRS:
         if not asset:
             continue
         local_hits = glob.glob(os.path.join("/kaggle/input", "**", asset), recursive=True)
@@ -158,13 +169,13 @@ if not llama_server_path():
 
     # 2. Fall back to downloading from GitHub Releases (with mirror fallback) if not found
     if not llama_server_path():
-        for asset in (MAIN_ASSET, CUDA_ASSET):
+        for asset_base, asset in ASSET_PAIRS:
             if not asset:
                 continue
             dest = os.path.join(LLAMA_DIR, asset)
             candidate_urls = [
-                f"{BASE}/{asset}",
-                f"https://gh-proxy.com/{BASE}/{asset}",
+                f"{asset_base}/{asset}",
+                f"https://gh-proxy.com/{asset_base}/{asset}",
             ]
             extracted = False
             for url in candidate_urls:

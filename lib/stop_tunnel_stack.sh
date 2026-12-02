@@ -17,6 +17,24 @@ ENV_FILE="$ROOT/.env"
 
 TUNNEL_TOKEN=$(grep "^CLOUDFLARE_TUNNEL_TOKEN=" "$ENV_FILE" 2>/dev/null | cut -d'=' -f2- | tr -d '"')
 
+# ---- Do not tear down the shared named tunnel while ANY account still has a
+# live kernel. ctr.sh clears its own accN.url when that account stops, so if any
+# accN.url remains, another account is still serving through this stack and
+# killing cloudflared/proxies would break its ai{N}.883742.xyz (Cloudflare
+# 1033/530) -- the exact "account 2 suddenly 502s" failure.
+STATE_DIR="$ROOT/.tunnel_state"
+live=0
+for acc in 1 2 3 4; do
+    if [[ -s "$STATE_DIR/acc${acc}.url" ]]; then
+        live=1
+        echo "[Tunnel Stack] acc${acc} still live ($(cat "$STATE_DIR/acc${acc}.url")) - keeping stack up"
+    fi
+done
+if [[ "$live" == "1" ]]; then
+    echo "[Tunnel Stack] Other accounts still running - NOT stopping the shared tunnel stack."
+    exit 0
+fi
+
 echo "[Tunnel Stack] Stopping cluster tunnel stack..."
 
 # 1. Stop cloudflared

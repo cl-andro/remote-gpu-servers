@@ -84,7 +84,11 @@ if [[ -f "$ENV_FILE" ]]; then
       fi
     fi
   done < "$ENV_FILE"
-  TOKEN="$(grep -m1 -oE 'KGAT_[A-Za-z0-9]+' "$ENV_FILE" || true)"
+  TOKEN=""
+  if [[ -n "${ACTIVE_ACCOUNT_IDX:-1}" ]]; then
+    TVAR="KAGGLE_ACCOUNT_${ACTIVE_ACCOUNT_IDX}_TOKEN"
+    TOKEN="${!TVAR:-}"
+  fi
   [[ -n "$TOKEN" ]] && export KAGGLE_API_TOKEN="$TOKEN"
 fi
 
@@ -296,6 +300,9 @@ PY
         "a golden metallic robot in a futuristic desert, sharp focus, 8k" \
         --size 512x512 \
         --out "$PROJECT/test_output.png"
+    elif [[ "$MODEL_TYPE" == "sana-wm" || "$MODEL_TYPE" == "sana_wm" || "$MODEL_TYPE" == "video" || "$MODEL_TYPE" == "world-model" || "$MODEL_TYPE" == "image-to-video" ]]; then
+      echo "== test video server health =="
+      python3 "$CLIENT" --url "$URL" --model "$MODEL_ALIAS" health
     elif [[ "$MODEL_TYPE" == "parse" || "$MODEL_TYPE" == "nemotron-parse" ]]; then
       echo "== test parse server =="
       python3 "$CLIENT" --url "$URL" --model "$MODEL_ALIAS" chat --no-think --max-tokens 128 \
@@ -317,7 +324,7 @@ PY
     shift
     exec python3 "$ROOT/lib/bench.py" --url "$URL" "$@"
     ;;
-  chat|stream|repl|tools|health|props|models|slots|reset|tokenize|raw|gen|parse|tts)
+  chat|stream|repl|tools|health|props|models|slots|reset|tokenize|raw|gen|parse|tts|video)
     # Direct passthrough to the stdlib client (one-shot chat, REPL, image gen, etc.).
     # `$@` already begins with the command name.
     URL="$(cat "$URL_FILE" 2>/dev/null || extract_url "$KERNEL" || true)"

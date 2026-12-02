@@ -157,6 +157,10 @@ if [[ "$MODEL_TYPE" == "flux" || "$MODEL_TYPE" == "flux-face" || "$MODEL_TYPE" =
   die "'$PROJECT_NAME' is an image generation model, not a text LLM.
   - Interactive Web UI: ./bin/cluster $PROJECT_NAME url
   - CLI image generator: ./bin/cluster $PROJECT_NAME gen 'your prompt' -o output.png"
+elif [[ "$MODEL_TYPE" == "sana-wm" || "$MODEL_TYPE" == "sana_wm" || "$MODEL_TYPE" == "video" || "$MODEL_TYPE" == "world-model" || "$MODEL_TYPE" == "image-to-video" ]]; then
+  die "'$PROJECT_NAME' is an image-to-video world model, not a text LLM.
+  - Interactive Web UI: ./bin/cluster $PROJECT_NAME url
+  - CLI video generator: ./bin/cluster $PROJECT_NAME video 'prompt' --image first.png --action w-40,jw-24,w-40 -o clip.mp4"
 elif [[ "$MODEL_TYPE" == "parse" || "$MODEL_TYPE" == "nemotron-parse" ]]; then
   die "'$PROJECT_NAME' is a document OCR & layout parsing model.
   - Interactive Web UI: ./bin/cluster $PROJECT_NAME url

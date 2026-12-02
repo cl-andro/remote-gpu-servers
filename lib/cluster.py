@@ -468,6 +468,120 @@ def cmd_tts(a) -> None:
     print(f"{DIM}Synthesis completed in {res.get('elapsed_seconds', 0)}s{RESET}")
 
 
+def cmd_video(a) -> None:
+    """Generate a camera-controlled image-to-video clip via SANA-WM."""
+    import base64, io
+    import time as _time
+    url = resolve_url(a.url)
+    img_path = a.image
+    if not os.path.exists(img_path):
+        sys.exit(f"Image file not found: {img_path}")
+    # Downscale very large inputs so the upload stays light; the server crops
+    # to 704x1280 anyway (aspect-preserving resize + center-crop).
+    try:
+        from PIL import Image
+        im = Image.open(img_path).convert("RGB")
+        if max(im.size) > 1920:
+            im.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        img_bytes = buf.getvalue()
+    except Exception:
+        with open(img_path, "rb") as f:
+            img_bytes = f.read()
+
+    payload = {
+        "image_b64": base64.b64encode(img_bytes).decode("utf-8"),
+        "prompt": a.prompt or "camera move",
+        "num_frames": int(a.num_frames),
+        "fps": int(a.fps),
+        "steps": int(a.steps),
+        "cfg_scale": float(a.cfg_scale),
+        "seed": int(a.seed),
+        "show_overlay": bool(getattr(a, "overlay", False)),
+    }
+    if getattr(a, "action", None):
+        payload["action"] = a.action
+        payload["translation_speed"] = float(getattr(a, "translation_speed", 0.05))
+        payload["rotation_speed_deg"] = float(getattr(a, "rotation_speed_deg", 1.2))
+    elif getattr(a, "camera", None):
+        if not os.path.exists(a.camera):
+            sys.exit(f"Camera .npy not found: {a.camera}")
+        with open(a.camera, "rb") as f:
+            payload["camera_b64"] = base64.b64encode(f.read()).decode("utf-8")
+    else:
+        payload["action"] = "w-40,jw-24,w-40"   # gentle dolly + yaw default
+    if getattr(a, "intrinsics", None):
+        try:
+            import numpy as _np
+            arr = _np.load(a.intrinsics)
+            if arr.shape == (3, 3):
+                payload["intrinsics"] = [float(arr[0, 0]), float(arr[1, 1]),
+                                         float(arr[0, 2]), float(arr[1, 2])]
+            elif arr.shape == (4,):
+                payload["intrinsics"] = [float(x) for x in arr]
+            else:
+                print(f"{RED}unsupported intrinsics shape {arr.shape}; "
+                      f"expected (4,) or (3,3); ignoring{RESET}", file=sys.stderr)
+        except Exception as _e:
+            print(f"{RED}intrinsics file failed: {_e}; ignoring{RESET}", file=sys.stderr)
+
+    print(f"{CYAN}submitting video job{RESET} frames~{payload['num_frames']} "
+          f"steps={payload['steps']} -> {a.out} ...")
+    req = authed_request(f"{url}/v1/videos/generations",
+                         data=json.dumps(payload).encode("utf-8"),
+                         headers={"Content-Type": "application/json"},
+                         method="POST")
+    job_id = None
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            res = json.load(r)
+        job_id = res.get("id")
+    except urllib.error.HTTPError as e:
+        if e.code != 524:
+            raise
+        print(f"{YELLOW}gateway timed out on submit; generation is still running "
+              f"on Kaggle — looking up the latest job{RESET}")
+    if not job_id:
+        # Fall back: the server exposes /last_video as the most recent job.
+        try:
+            prev = authed_request(f"{url}/v1/videos/last", headers={}, method="GET")
+            with urllib.request.urlopen(prev, timeout=30) as r:
+                job_id = json.load(r).get("id")
+        except Exception:
+            pass
+    if not job_id:
+        sys.exit("could not obtain a job id from the video server")
+    print(f"{DIM}job {job_id} queued; polling...{RESET}")
+
+    out_path = a.out or "sana_wm.mp4"
+    start = _time.time()
+    timeout_s = int(os.environ.get("CLUSTER_VIDEO_TIMEOUT", "2700"))
+    while _time.time() - start < timeout_s:
+        _time.sleep(10)
+        try:
+            q = authed_request(f"{url}/v1/videos/{job_id}", headers={}, method="GET")
+            with urllib.request.urlopen(q, timeout=30) as r:
+                st = json.load(r)
+        except Exception as _e:
+            print(f"{DIM}[{int(_time.time() - start)}s] poll error: {_e}{RESET}")
+            continue
+        s = st.get("status")
+        print(f"{DIM}[{int(_time.time() - start)}s] {s}{RESET}")
+        if s == "completed":
+            vreq = authed_request(f"{url}/video/{job_id}.mp4", headers={}, method="GET")
+            with urllib.request.urlopen(vreq, timeout=900) as r:
+                data = r.read()
+            with open(out_path, "wb") as f:
+                f.write(data)
+            print(f"{GREEN}saved video{RESET} ({len(data)} bytes, "
+                  f"{st.get('frames')} frames @ {st.get('fps')}fps) -> {out_path}")
+            return
+        if s == "failed":
+            sys.exit(f"generation failed: {st.get('error')}")
+    sys.exit(f"timed out after {timeout_s}s waiting for job {job_id}")
+
+
 def cmd_raw(a) -> None:
     """POST arbitrary JSON to an arbitrary path:  cluster.py raw /props '{}'"""
     url = resolve_url(a.url)
@@ -616,6 +730,32 @@ def main() -> None:
     sp.add_argument("--prompt-text", help="reference audio transcript")
     sp.add_argument("--out", "-o", default="speech.wav", help="output WAV file (default speech.wav)")
     sp.set_defaults(func=cmd_tts)
+
+    sp = sub.add_parser("video", help="image-to-video via SANA-WM (/v1/videos/generations)")
+    sp.add_argument("prompt", help="text prompt describing the scene / motion")
+    sp.add_argument("--image", "-i", required=True,
+                    help="first-frame image (PNG/JPG/WebP)")
+    sp.add_argument("--action", "-a", default=None,
+                    help="WASD/IJKL action DSL, e.g. 'w-40,jw-24,w-40'")
+    sp.add_argument("--camera", default=None,
+                    help="(F,4,4) camera-to-world .npy (alternative to --action)")
+    sp.add_argument("--intrinsics", default=None,
+                    help=".npy intrinsics: (4,) = [fx,fy,cx,cy] or (3,3) K-matrix")
+    sp.add_argument("--num-frames", type=int, default=81,
+                    help="requested frames (snapped to 8k+1; default 81)")
+    sp.add_argument("--fps", type=int, default=16, help="output frames per second")
+    sp.add_argument("--steps", type=int, default=40, help="DiT sampling steps")
+    sp.add_argument("--cfg-scale", type=float, default=5.0, help="guidance scale")
+    sp.add_argument("--seed", type=int, default=42)
+    sp.add_argument("--translation-speed", type=float, default=0.05,
+                    help="per-frame WASD translation magnitude")
+    sp.add_argument("--rotation-speed-deg", type=float, default=1.2,
+                    help="per-frame IJKL rotation magnitude (degrees)")
+    sp.add_argument("--overlay", action="store_true",
+                    help="composite the WASD/joystick overlay onto the output")
+    sp.add_argument("--out", "-o", default="sana_wm.mp4",
+                    help="output mp4 path (default sana_wm.mp4)")
+    sp.set_defaults(func=cmd_video)
 
     a = p.parse_args()
     if a.cmd == "tools" and not getattr(a, "prompt", None):
