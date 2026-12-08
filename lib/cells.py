@@ -103,6 +103,13 @@ def ensure(repo, filename, size_gb, label):
 
 
 model_path = ensure(MODEL_REPO, MODEL_FILE, MODEL_SIZE_GB, "model")
+
+# Split GGUFs: llama.cpp auto-loads the sibling shards when given the first
+# one, but they still have to be downloaded. Comma-separated extra filenames.
+EXTRA_MODEL_FILES = [f.strip() for f in "__EXTRA_MODEL_FILES__".split(",") if f.strip()]
+for _extra in EXTRA_MODEL_FILES:
+    ensure(MODEL_REPO, _extra, 0, "model-shard")
+
 mmproj_path = ensure(MMPROJ_REPO, MMPROJ_FILE, MMPROJ_SIZE_GB, "mmproj")
 draft_path = ensure(MODEL_REPO, DRAFT_FILE, DRAFT_SIZE_GB, "draft")
 ple_path = ensure(PLE_REPO, PLE_FILE, PLE_SIZE_GB, "ple")

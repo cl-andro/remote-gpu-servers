@@ -42,6 +42,7 @@ NON_CHAT_TYPES = {
     "janus", "zimage", "parse", "ming-tts", "ming", "unlimited-ocr-2",
     "xiaomi-ocr-0", "image", "tts", "edge0", "edge0-completion",
     "sana-wm", "sana_wm", "video", "world-model", "image-to-video",
+    "docling", "granite-docling",
 }
 
 

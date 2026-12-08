@@ -6,6 +6,7 @@
 #     ./saluki/ctr.sh push
 #
 #   push      regenerate notebook.ipynb and push it to Kaggle, starting the run
+#   up        push (unless a session is already live) then wait for the URL
 #   url       fetch the public tunnel URL from the live run logs -> url.txt
 #   status    kernel run status
 #   logs      print the log so far
@@ -16,16 +17,24 @@
 #   test      health check + a sample chat through the tunnel
 #   bench     measure prefill/decode tok/s (server timings + log checks)
 #
+# `push`/`up` refuse to push while the kernel is already QUEUED or RUNNING,
+# because a push cancels that session and loses its queue slot. Pass --force
+# (or FORCE_PUSH=1) to replace the live session anyway.
+#
 # The Kaggle token is read from <repo-root>/.env (KGAT_...).
 set -euo pipefail
 
 PROJECT=""
+FORCE_PUSH="${FORCE_PUSH:-0}"
+REMAINING=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --project) PROJECT="$2"; shift 2 ;;
-    *) break ;;
+    --force)   FORCE_PUSH=1; shift ;;
+    *)         REMAINING+=("$1"); shift ;;
   esac
 done
+set -- ${REMAINING[@]+"${REMAINING[@]}"}
 
 if [[ -z "$PROJECT" ]]; then
   echo "usage: ctr.sh --project <dir> <command>" >&2
@@ -154,22 +163,96 @@ extract_stop_url() {
     | sed 's/^STOP_URL=//'
 }
 
+# The slug a push would create: the *active account* decides the owner (see
+# lib/account_pool.py), not the id currently stored in kernel-metadata.json.
+active_slug() {
+  local user title
+  user="$(python3 "$ROOT/lib/account_pool.py" env 2>/dev/null \
+          | sed -n "s/^export ACTIVE_ACCOUNT_USER='\(.*\)'$/\1/p")"
+  title="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["title"])' \
+          "$PROJECT/kernel-metadata.json" 2>/dev/null || basename "$PROJECT")"
+  if [[ -n "$user" ]]; then printf '%s/%s' "$user" "$title"; else printf '%s' "$KERNEL"; fi
+}
+
+# KernelWorkerStatus of a slug as one upper-case word (QUEUED/RUNNING/...), or
+# empty when Kaggle does not answer.
+session_state() {
+  local target="$1"
+  timeout "${STATUS_SECONDS:-45}" kaggle kernels status "$target" 2>/dev/null \
+    | tail -1 \
+    | grep -oE 'KernelWorkerStatus\.[A-Z_]+' \
+    | sed 's/^KernelWorkerStatus\.//' || true
+}
+
+# Kaggle runs ONE session per kernel: pushing again cancels the session that is
+# already queued/running and starts a new version at the back of the queue. On
+# a congested T4 x2 pool a batch session can sit in QUEUED for hours, so a retry
+# loop of `up` silently throws the queue slot away - which looks exactly like
+# "Queued never clears". Refuse while a session is live unless --force.
+queue_guard() {
+  local cmd="$1" slug state first seen=""
+  [[ "$FORCE_PUSH" == "1" ]] && return 0
+  first="$(active_slug)"
+  for slug in "$first" "$KERNEL"; do
+    [[ -n "$slug" ]] || continue
+    [[ " $seen " == *" $slug "* ]] && continue
+    seen="$seen $slug"
+    state="$(session_state "$slug")"
+    case "$state" in
+      QUEUED|PENDING|STARTING|RUNNING)
+        cat >&2 <<EOF
+
+cluster: $slug is already $state on Kaggle - not pushing again.
+
+A push creates a new version, and Kaggle cancels the session that is already
+live/pending to start it, so retrying replaces your queue slot. That is why the
+status can look permanently "Queued" while nothing new happens.
+
+EOF
+        printf '  %-46s # %s\n' "./bin/cluster $(basename "$PROJECT") status" "watch the session"
+        printf '  %-46s # %s\n' "./bin/cluster $(basename "$PROJECT") url" "fetch the tunnel when it starts"
+        printf '  %-46s # %s\n' "./bin/cluster $(basename "$PROJECT") $cmd --force" "really push anyway"
+        echo >&2
+        return 1
+        ;;
+    esac
+  done
+  return 0
+}
+
+# Regenerate + push + start, clearing the cached tunnel files.
+push_kernel() {
+  local title
+  python3 "$ROOT/lib/make_kernel.py" "$PROJECT"
+  title="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["title"])' "$PROJECT/kernel-metadata.json" 2>/dev/null || basename "$PROJECT")"
+  python3 "$ROOT/lib/account_pool.py" push "$PROJECT" "$title"
+  rm -f "$URL_FILE" "$STOP_URL_FILE"
+}
+
 case "$CMD" in
   push)
-    python3 "$ROOT/lib/make_kernel.py" "$PROJECT"
-    KERNEL_TITLE="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["title"])' "$PROJECT/kernel-metadata.json" 2>/dev/null || basename "$PROJECT")"
-    python3 "$ROOT/lib/account_pool.py" push "$PROJECT" "$KERNEL_TITLE"
-    rm -f "$URL_FILE" "$STOP_URL_FILE"
+    queue_guard push || { echo "nothing pushed. Add --force to replace the live session." >&2; exit 1; }
+    push_kernel
     ;;
   up)
-    python3 "$ROOT/lib/make_kernel.py" "$PROJECT"
-    KERNEL_TITLE="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["title"])' "$PROJECT/kernel-metadata.json" 2>/dev/null || basename "$PROJECT")"
-    python3 "$ROOT/lib/account_pool.py" push "$PROJECT" "$KERNEL_TITLE"
-    rm -f "$URL_FILE" "$STOP_URL_FILE"
-    echo "waiting for the tunnel URL (first run downloads the model) ..."
+    PUSHED=0
+    if queue_guard up; then
+      push_kernel
+      PUSHED=1
+    else
+      echo "waiting on the session that is already on Kaggle (no new version) ..." >&2
+    fi
     URL=""
+    if [[ "$PUSHED" == "0" && -s "$URL_FILE" ]]; then
+      URL="$(cat "$URL_FILE")"
+      echo "using the tunnel URL already on file: $URL"
+    else
+      echo "waiting for the tunnel URL (first run downloads the model) ..."
+    fi
     BAD_RUNS=0
+    LAST_STATE=""
     for i in $(seq 1 "${UP_WAIT_TRIES:-90}"); do
+      [[ -n "$URL" ]] && break
       URL="$(extract_url "$KERNEL" || true)"
       [[ -n "$URL" ]] && break
 
@@ -177,6 +260,18 @@ case "$CMD" in
       # Kaggle keeps reporting the PREVIOUS run's outcome for a short while after a new
       # version is pushed, so require the failure state to repeat before giving up.
       K_STATUS="$(kaggle kernels status "$KERNEL" 2>/dev/null | tail -1 || true)"
+      K_STATE="$(printf '%s' "$K_STATUS" | grep -oE 'KernelWorkerStatus\.[A-Z_]+' | sed 's/^KernelWorkerStatus\.//' || true)"
+      if [[ -n "$K_STATE" && "$K_STATE" != "$LAST_STATE" ]]; then
+        printf '  [%s] %s\n' "$(date -u +%H:%M:%SZ)" "$K_STATE" >&2
+        LAST_STATE="$K_STATE"
+      fi
+      if [[ "$K_STATE" == "QUEUED" && "$i" == "5" ]]; then
+        cat >&2 <<'EOF'
+  still QUEUED: Kaggle's T4 x2 pool is congested (a batch session can wait hours).
+  Leave it alone - do NOT run `up`/`push` again, that cancels it. Watch with
+  `status`; `logs`/`follow` may return HTTP 500, which is Kaggle-side too.
+EOF
+      fi
       if [[ "$K_STATUS" =~ [Ee][Rr][Rr][Oo][Rr] || "$K_STATUS" =~ \.CANCELL?ED ]]; then
         BAD_RUNS=$((BAD_RUNS + 1))
         if (( BAD_RUNS >= 3 )); then
@@ -204,7 +299,6 @@ case "$CMD" in
     ;;
   url)
     URL=""
-    BAD_RUNS=0
     RETRIES="${URL_RETRIES:-3}"
     for i in $(seq 1 "$RETRIES"); do
       URL="$(extract_url "$KERNEL" || true)"
@@ -213,9 +307,14 @@ case "$CMD" in
         sleep "${URL_POLL_SECONDS:-5}"
       fi
     done
+    if [[ -z "$URL" && -s "$URL_FILE" ]]; then
+      URL="$(cat "$URL_FILE")"
+      echo "(log stream unavailable - reusing $URL_FILE)" >&2
+    fi
     if [[ -z "$URL" ]]; then
       echo "no tunnel URL yet. Check status with: ./bin/cluster $(basename "$PROJECT") status" >&2
       echo "or watch startup with:             ./bin/cluster $(basename "$PROJECT") follow" >&2
+      echo "(an HTTP 500 from 'kernels logs' is a Kaggle outage, not a local error)" >&2
       exit 1
     fi
     publish_url "$URL"
@@ -303,6 +402,10 @@ PY
     elif [[ "$MODEL_TYPE" == "sana-wm" || "$MODEL_TYPE" == "sana_wm" || "$MODEL_TYPE" == "video" || "$MODEL_TYPE" == "world-model" || "$MODEL_TYPE" == "image-to-video" ]]; then
       echo "== test video server health =="
       python3 "$CLIENT" --url "$URL" --model "$MODEL_ALIAS" health
+    elif [[ "$MODEL_TYPE" == "docling" || "$MODEL_TYPE" == "granite-docling" ]]; then
+      echo "== test docling server (health + models) =="
+      python3 "$CLIENT" --url "$URL" --model "$MODEL_ALIAS" health
+      python3 "$CLIENT" --url "$URL" --model "$MODEL_ALIAS" models
     elif [[ "$MODEL_TYPE" == "parse" || "$MODEL_TYPE" == "nemotron-parse" ]]; then
       echo "== test parse server =="
       python3 "$CLIENT" --url "$URL" --model "$MODEL_ALIAS" chat --no-think --max-tokens 128 \
@@ -324,7 +427,7 @@ PY
     shift
     exec python3 "$ROOT/lib/bench.py" --url "$URL" "$@"
     ;;
-  chat|stream|repl|tools|health|props|models|slots|reset|tokenize|raw|gen|parse|tts|video)
+  chat|stream|repl|tools|health|props|models|slots|reset|tokenize|raw|gen|parse|docling|tts|video)
     # Direct passthrough to the stdlib client (one-shot chat, REPL, image gen, etc.).
     # `$@` already begins with the command name.
     URL="$(cat "$URL_FILE" 2>/dev/null || extract_url "$KERNEL" || true)"

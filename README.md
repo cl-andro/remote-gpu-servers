@@ -74,6 +74,8 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | [`inkling-2-mini/`](inkling-2-mini/) | Inkling-2-Mini (Thinking Machines) | Looped MoE 26B / 3.4B active + vision (UD-Q4_K_XL) | 17.6 GB | 1M | 🧠 Looped MoE, 48 layer applications, SOTA coding/agent |
 | [`inkling-2-mini-uncensored/`](inkling-2-mini-uncensored/) | Inkling-2-Mini-Uncensored (Abiray) | Looped MoE 26B via Scream-P100 `ink2` engine (NVFP4+Q8_0) | 17.6 GB | 256k | 🔓 Abliterated, 0/32 refusals, ~91–97 tok/s on the `ink2` engine |
 | [`inkling-2-mini-3d-coder/`](inkling-2-mini-3d-coder/) | Inkling-2-Mini-3D-Coder (ccore) | Looped MoE 26B via Scream-P100 `ink2` engine (NVFP4+Q8_0) | 17.6 GB | 256k | 🧊 Three.js scene generation, ~35% fewer output tokens |
+| [`inkling-2-mini-caveling/`](inkling-2-mini-caveling/) | Inkling-2-Mini-Caveling GSQ/RCO (jimbothigpen, base `caveman-so/caveling-2-mini`) | Looped MoE 26B + vision + DSpark (IQ3_XXS, llama.cpp) | 10.9 GB | 32k | 🔁 GSQ+RCO requant of Inkling 2 Mini; NVFP4 original needs Blackwell |
+| [`granite-docling-v2/`](granite-docling-v2/) | Granite-Docling-V2 (IBM) | 2.68B VLM → DocLang (vLLM nightly) | 5.4 GB | 32k | 📄 Page image/PDF → DocLang XML → Markdown, tables, formulas |
 | [`sensenova-loop-9b/`](sensenova-loop-9b/) | SenseNova-Loop-9B (SenseNova) | Looped 9B + vision (Q4_K_M) | 5.5 GB | 512k | 🔄 Looped architecture, 56 layer executions, 3D/SVG/web gen |
 | [`qwen2.5-vl-7b/`](qwen2.5-vl-7b/) | Qwen2.5-VL-7B-Instruct | 7B + mmproj F16 | 5.6 GB | 32k | Scanned documents, OCR, charts & screen grounding |
 | [`minicpm-v-2_6/`](minicpm-v-2_6/) | MiniCPM-V-2.6 | 8B + mmproj F16 | 5.3 GB | 32k | High-res table extraction & multi-image comparison |
@@ -94,6 +96,7 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | [`mistral-nemo-12b/`](mistral-nemo-12b/) | Mistral-Nemo-Instruct | Dense 12.2B (Q4_K_M) | 7.0 GB | 65k | 128k long-doc synthesis & Tekken multilingual tokenizer |
 | [`diffusiongemma-26b-a4b/`](diffusiongemma-26b-a4b/) | DiffusionGemma-26B-A4B (Google) | Diffusion MoE 26B / 3.8B active (Q4_K_M) | 16.8 GB | 16k (256k native) | ⚡ Block diffusion: 256-token canvas denoised 48 steps (llama.cpp fork build), MoE efficiency |
 | [`qwen3.6-35b-a3b/`](qwen3.6-35b-a3b/) | Qwen3.6-35B-A3B (Alibaba) | MoE 35B / 3B active + vision (UD-Q3_K_M) | 17.5 GB | 131k (256k native) | 🏆 Newest Qwen MoE, vision, tool calling, agentic workflows |
+| [`qwen4-35b-a3b/`](qwen4-35b-a3b/) | Qwen4-35B-A3B (Alibaba) | MoE 35B / 3B active + vision (UD-IQ2_XXS, 2 shards) | 23.4 GB | 32k | 🆕 Qwen4 MoE on llama.cpp `b13045` (`qwen4exp`); 2-shard download |
 | [`looped-qwen3.8-27b/`](looped-qwen3.8-27b/) | Looped-Qwen3.8-27B (sliderforthewin) | Frozen 27B + looped gated-workspace adapter, **vLLM plugin** | 48 GB+ VRAM | 80k | 🔁 Inkling-style looping on Qwen (⚠️ needs 48 GB+ VRAM; not runnable on T4) |
 
 > Adding another model is a folder with a `kernel_config.py`, a
@@ -225,6 +228,55 @@ Drive it from your PC with the new `video` subcommand:
   --image photo.png --action w-40,jw-24,w-40 -o clip.mp4
 ```
 
+### Multi-shard llama.cpp runtime (Qwen4-35B-A3B, Caveling)
+
+`qwen4-35b-a3b/` and `inkling-2-mini-caveling/` use the standard llama.cpp
+cells with `__LLAMA_BUILD__=b13045`, the first build carrying the
+`qwen4exp` and `inkling2_loop` architectures. Qwen4's default
+`UD-IQ2_XXS` is a **two-shard** GGUF (23.40 GB total): `__MODEL_FILE__` names
+shard 1 and the new `__EXTRA_MODEL_FILES__` list tells the download cell to
+fetch shard 2, while llama-server is pointed at shard 1 only and loads the
+sibling by itself. Every other project leaves `__EXTRA_MODEL_FILES__` empty,
+so nothing changes for them.
+
+| Project | File | Why this quant |
+| --- | --- | --- |
+| `qwen4-35b-a3b` | `UD-IQ2_XXS` 11.88 + 11.52 GB | `IQ3_S` (29.8 GB) leaves no room for a 32k KV cache on 32 GB |
+| `inkling-2-mini-caveling` | `IQ3_XXS-attnQ8_0` 10.87 GB | `ink2` rejects the file's Q5_K/IQ1_S/IQ2/IQ3_S/type42 tensors |
+
+The Caveling base model `caveman-so/caveling-2-mini` is NVIDIA modelopt
+**NVFP4**, which requires Blackwell (sm_100+); Kaggle T4 is sm_75, so only the
+GGUF conversions are served.
+
+### Granite-Docling-V2 runtime (vLLM nightly + DocLang)
+
+`granite-docling-v2/` is a **document converter**, not a chat model
+(`lib/docling_cells.py`, model type `docling`). It installs vLLM's nightly
+wheel with `transformers==5.23.0`, serves
+`ibm-granite/granite-docling-v2-2b` with `--model-impl transformers` on a
+single T4 (`--dtype float16`, 32k context, MTP drafter with automatic
+fallback) and exposes the normal OpenAI endpoint. The reply is **DocLang**
+XML; the new `docling` CLI subcommand posts a page image or PDF page and
+converts the DocLang to Markdown via `docling-core`:
+
+```bash
+../bin/cluster granite-docling-v2 docling page.png -o page.md
+../bin/cluster granite-docling-v2 docling report.pdf --page 3 --prompt '<doclang> [<table>]'
+../bin/cluster granite-docling-v2 docling page.png --raw
+```
+
+### Scream-P100 engines (bundled clone, not used by any notebook)
+
+[`Scream-P100/`](https://github.com/Megla123/Scream-P100) is the upstream
+[`Megla123/Scream-P100`](https://github.com/Megla123/Scream-P100) CUDA engine
+tree, cloned at the repo root and **git-ignored**. It is a separate engine
+path: no notebook imports it, so deleting it changes nothing here. Its
+`strata-split-2`/`q35`/`q4e` engines need **2 × P100 (sm_60) + 64 GB RAM**
+(96 GB for the 125B/145B models) and `ink2` is also built `sm_60`, so none of
+them run on Kaggle T4. Engine/model matrix, speed numbers, the `ink2` GGUF
+type limits, and the exact hardware each engine needs:
+[`docs/SCREAM-P100.md`](docs/SCREAM-P100.md).
+
 ## Quick start
 
 ```bash
@@ -263,10 +315,25 @@ cd qwen3-coder-30b
 | `test` | health check + a sample chat through the tunnel |
 | `bench` | measure prefill/decode tok/s, prefix-cache and GPU offload from the server log |
 | `chat` `stream` `repl` `tools` `props` `models` `slots` `tokenize` `raw` | passthrough to the stdlib client |
-| `gen` • `parse` • `tts` • `video` | image generation / OCR / TTS / image-to-video passthroughs (`video` needs the SANA-WM project) |
+| `gen` • `parse` • `docling` • `tts` • `video` | image generation / OCR / DocLang conversion / TTS / image-to-video passthroughs (`video` needs SANA-WM, `docling` needs Granite-Docling-V2) |
 | `stop` | ask the kernel to exit, then wait for `COMPLETE` |
 | `stop-url` | print/cache the current stop URL |
 | `output` | download the run's output files |
+
+`push` and `up` refuse to push while the kernel is already **`QUEUED`** or
+**`RUNNING`**, because a push replaces that session and cancels it — which is
+how a retry loop ends up "stuck in Queued" forever. Use `--force` (or
+`FORCE_PUSH=1`) only when you really want to replace the live session:
+
+```bash
+./bin/cluster qwen4-35b-a3b status        # watch it instead of re-pushing
+./bin/cluster qwen4-35b-a3b up --force    # replace a stuck session on purpose
+```
+
+On a congested T4 x2 pool Kaggle can legitimately leave a batch session
+`QUEUED` for hours (it is a platform-side queue, not a quota problem — CPU
+kernels and interactive sessions usually start normally). `kaggle kernels logs`
+can also return `HTTP 500` during those incidents; `status` still works.
 
 ## Performance on 2× T4 (why "32 GB of GPU" still feels slow)
 

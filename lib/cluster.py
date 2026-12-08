@@ -435,6 +435,88 @@ def cmd_parse(a) -> None:
         print(f"\n{GREEN}Saved output to {a.out}{RESET}")
 
 
+def cmd_docling(a) -> None:
+    """Convert a page image (or one PDF page) to DocLang/Markdown via Granite-Docling-V2."""
+    import base64, mimetypes, io
+    url = resolve_url(a.url)
+    img_path = a.image
+    if not os.path.exists(img_path):
+        sys.exit(f"Image file not found: {img_path}")
+
+    mime = mimetypes.guess_type(img_path)[0] or "image/png"
+    data = None
+    page_no = int(getattr(a, "page", 0) or 0)
+    if img_path.lower().endswith(".pdf") or mime == "application/pdf":
+        try:
+            import pypdfium2 as pdfium
+        except ImportError:
+            sys.exit("PDF input needs pypdfium2:  pip install pypdfium2")
+        pdf = pdfium.PdfDocument(img_path)
+        bitmap = pdf[page_no].render(scale=144 / 72).to_pil()
+        buf = io.BytesIO()
+        bitmap.save(buf, format="PNG")
+        data = buf.getvalue()
+        mime = "image/png"
+        print(f"{DIM}rendered PDF page {page_no} at 144 DPI{RESET}", file=sys.stderr)
+    if data is None:
+        with open(img_path, "rb") as f:
+            data = f.read()
+
+    b64 = base64.b64encode(data).decode("utf-8")
+    prompt = getattr(a, "prompt", None) or "<doclang>"
+    payload = {
+        "model": a.model,
+        "messages": [{"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+            {"type": "text", "text": prompt},
+        ]}],
+        "temperature": 0.0,
+        "max_tokens": int(getattr(a, "max_tokens", 16384) or 16384),
+        "skip_special_tokens": False,
+    }
+
+    def _post(body):
+        req = authed_request(
+            f"{url}/v1/chat/completions",
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=1800) as r:
+            return json.loads(r.read().decode())
+
+    try:
+        res = _post(payload)
+    except urllib.error.HTTPError as e:
+        # Some vLLM builds reject skip_special_tokens on chat completions.
+        if e.code != 400:
+            raise
+        payload.pop("skip_special_tokens", None)
+        res = _post(payload)
+    if "error" in res:
+        sys.exit(f"Error: {res['error']}")
+    try:
+        doclang = res["choices"][0]["message"]["content"]
+    except Exception:
+        sys.exit(f"Unexpected response: {json.dumps(res)[:800]}")
+
+    out_text = doclang
+    if not getattr(a, "raw", False):
+        try:
+            from docling_core.transforms.deserializer.doclang import DocLangDocDeserializer
+            document = DocLangDocDeserializer().deserialize_str(doclang)
+            out_text = document.export_to_markdown()
+            print(f"{DIM}(DocLang converted to Markdown; use --raw for the raw tags){RESET}",
+                  file=sys.stderr)
+        except Exception as e:
+            print(f"{DIM}(docling-core export unavailable: {e}; printing raw DocLang){RESET}",
+                  file=sys.stderr)
+    print(out_text)
+    if getattr(a, "out", None):
+        with open(a.out, "w") as f:
+            f.write(out_text)
+        print(f"\n{GREEN}Saved output to {a.out}{RESET}")
+
+
 def cmd_tts(a) -> None:
     """Synthesize speech using Ming-3.0-TTS server."""
     import base64
@@ -720,6 +802,16 @@ def main() -> None:
     sp.add_argument("--raw", action="store_true", help="output raw tokens including bboxes and classes")
     sp.add_argument("--out", "-o", default=None, help="save parsed output to file")
     sp.set_defaults(func=cmd_parse)
+
+    sp = sub.add_parser("docling", help="convert a page (image/PDF) to DocLang/Markdown via Granite-Docling-V2")
+    sp.add_argument("image", help="page image (PNG/JPG/WebP) or a PDF")
+    sp.add_argument("--page", type=int, default=0, help="PDF page index (0-based, default 0)")
+    sp.add_argument("--prompt", default="<doclang>",
+                    help="DocLang task prompt: '<doclang>' or e.g. '<doclang> [<table>, <formula>]'")
+    sp.add_argument("--max-tokens", type=int, default=16384, help="max output tokens (default 16384)")
+    sp.add_argument("--raw", action="store_true", help="print raw DocLang (do not convert to Markdown)")
+    sp.add_argument("--out", "-o", default=None, help="save output to file")
+    sp.set_defaults(func=cmd_docling)
 
     sp = sub.add_parser("tts", help="synthesize speech via Ming-3.0-TTS")
     sp.add_argument("text", help="text to synthesize into speech")

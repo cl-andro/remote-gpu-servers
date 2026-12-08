@@ -29,6 +29,7 @@ from diffusion_cells import CELL_DIFFUSION_BUILD, CELL_DIFFUSION_SERVE  # noqa: 
 from ink2_cells import CELL_INK2_SETUP, CELL_INK2_SERVE, CELL_INK2_KEEPALIVE  # noqa: E402
 from vllm_cells import CELL_VLLM_SETUP, CELL_VLLM_SERVE, CELL_VLLM_KEEPALIVE  # noqa: E402
 from sana_wm_cells import CELL_SANA_SETUP, CELL_SANA_SERVE, CELL_SANA_KEEPALIVE  # noqa: E402
+from docling_cells import CELL_DOCLING_SETUP, CELL_DOCLING_SERVE, CELL_DOCLING_KEEPALIVE  # noqa: E402
 
 # Placeholders whose value is not allowed to be empty.
 REQUIRED_LLM = (
@@ -38,6 +39,7 @@ REQUIRED_LLM = (
 )
 
 DEFAULTS_LLM = {
+    "__EXTRA_MODEL_FILES__": "",
     "__MMPROJ_REPO__": "",
     "__MMPROJ_FILE__": "", "__MMPROJ_SIZE_GB__": "",
     "__DRAFT_FILE__": "", "__DRAFT_SIZE_GB__": "",
@@ -195,6 +197,7 @@ REQUIRED_DIFFUSION = (
 )
 
 DEFAULTS_DIFFUSION = {
+    "__EXTRA_MODEL_FILES__": "",
     "__SPLIT_MODE__": "layer",
     "__EXTRA_ARGS__": "",
     "__FLASH_ATTN__": "off",
@@ -257,6 +260,30 @@ DEFAULTS_VLLM = {
     "__VLLM_EXTRA_ARGS__": "",
     "__EXTRA_ARGS__": "",
     "__CTX__": "81920",
+    "__MMPROJ_REPO__": "", "__MMPROJ_FILE__": "", "__MMPROJ_SIZE_GB__": "",
+    "__DRAFT_FILE__": "", "__DRAFT_SIZE_GB__": "",
+    "__ADAPTER_REPO__": "", "__ADAPTER_FILE__": "", "__ADAPTER_SIZE_GB__": "",
+    "__PLE_REPO__": "", "__PLE_FILE__": "", "__PLE_SIZE_GB__": "",
+}
+
+# Granite-Docling-V2: a 2.68B vision-language OCR/document model served by
+# vLLM's nightly wheel with the Hugging Face ``transformers`` model impl.
+REQUIRED_DOCLING = (
+    "__PROJECT_NAME__", "__MODEL_REPO__", "__MODEL_ALIAS__", "__PORT__",
+    "__CTL_PORT__", "__SERVE_MINUTES__",
+)
+
+DEFAULTS_DOCLING = {
+    "__MAX_MODEL_LEN__": "32768",
+    "__DOCLING_MAX_TOKENS__": "16384",
+    "__DOCLING_DTYPE__": "float16",   # Turing (T4) has no native bf16
+    "__DOCLING_MTP__": "1",           # output-identical MTP drafter; falls back
+    "__DOCLING_GPU__": "0",           # 5.4 GB of weights -> one T4 is enough
+    "__HF_TOKEN__": "",
+    "__VLLM_EXTRA_ARGS__": "",
+    "__EXTRA_ARGS__": "",
+    "__CTX__": "32768",
+    "__MODEL_FILE__": "", "__MODEL_SIZE_GB__": "",
     "__MMPROJ_REPO__": "", "__MMPROJ_FILE__": "", "__MMPROJ_SIZE_GB__": "",
     "__DRAFT_FILE__": "", "__DRAFT_SIZE_GB__": "",
     "__ADAPTER_REPO__": "", "__ADAPTER_FILE__": "", "__ADAPTER_SIZE_GB__": "",
@@ -386,6 +413,9 @@ def load_cfg(project_dir: str) -> dict:
                         "image-to-video"):
         defaults = dict(DEFAULTS_SANA)
         required = REQUIRED_SANA
+    elif model_type in ("docling", "granite-docling"):
+        defaults = dict(DEFAULTS_DOCLING)
+        required = REQUIRED_DOCLING
     else:
         defaults = dict(DEFAULTS_LLM)
         required = REQUIRED_LLM
@@ -468,6 +498,9 @@ def main() -> None:
                         "image-to-video"):
         template_cells = [CELL_1_ENV, CELL_SANA_SETUP, CELL_SANA_SERVE,
                           CELL_SANA_KEEPALIVE]
+    elif model_type in ("docling", "granite-docling"):
+        template_cells = [CELL_1_ENV, CELL_DOCLING_SETUP, CELL_DOCLING_SERVE,
+                          CELL_DOCLING_KEEPALIVE]
     else:
         template_cells = CELLS
     cells = [render(c, cfg) for c in template_cells]
