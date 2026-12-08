@@ -97,6 +97,7 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | [`diffusiongemma-26b-a4b/`](diffusiongemma-26b-a4b/) | DiffusionGemma-26B-A4B (Google) | Diffusion MoE 26B / 3.8B active (Q4_K_M) | 16.8 GB | 16k (256k native) | ⚡ Block diffusion: 256-token canvas denoised 48 steps (llama.cpp fork build), MoE efficiency |
 | [`qwen3.6-35b-a3b/`](qwen3.6-35b-a3b/) | Qwen3.6-35B-A3B (Alibaba) | MoE 35B / 3B active + vision (UD-Q3_K_M) | 17.5 GB | 131k (256k native) | 🏆 Newest Qwen MoE, vision, tool calling, agentic workflows |
 | [`qwen4-35b-a3b/`](qwen4-35b-a3b/) | Qwen4-35B-A3B (Alibaba) | MoE 35B / 3B active + vision (UD-IQ2_XXS, 2 shards) | 23.4 GB | 32k | 🆕 Qwen4 MoE on llama.cpp `b13045` (`qwen4exp`); 2-shard download |
+| [`qwen4-35b-a3b-uncensored/`](qwen4-35b-a3b-uncensored/) | Qwen4-35B-A3B Uncensored (AtomicChat) | MoE 35B / 3B active + vision (AD-IQ2_XXS, abliterated) | 23.1 GB | 256k | 🆕 Refusal-ablated (0/20 EN, 0/20 XSTest), single-file GGUF |
 | [`looped-qwen3.8-27b/`](looped-qwen3.8-27b/) | Looped-Qwen3.8-27B (sliderforthewin) | Frozen 27B + looped gated-workspace adapter, **vLLM plugin** | 48 GB+ VRAM | 80k | 🔁 Inkling-style looping on Qwen (⚠️ needs 48 GB+ VRAM; not runnable on T4) |
 
 > Adding another model is a folder with a `kernel_config.py`, a
@@ -242,6 +243,7 @@ so nothing changes for them.
 | Project | File | Why this quant |
 | --- | --- | --- |
 | `qwen4-35b-a3b` | `UD-IQ2_XXS` 11.88 + 11.52 GB | `IQ3_S` (29.8 GB) leaves no room for a 32k KV cache on 32 GB |
+| `qwen4-35b-a3b-uncensored` | `AD-IQ2_XXS` 23.14 GB (single) | Abliterated, 0/20 refusals, single-file (no multi-shard needed) |
 | `inkling-2-mini-caveling` | `IQ3_XXS-attnQ8_0` 10.87 GB | `ink2` rejects the file's Q5_K/IQ1_S/IQ2/IQ3_S/type42 tensors |
 
 The Caveling base model `caveman-so/caveling-2-mini` is NVIDIA modelopt
@@ -326,8 +328,9 @@ how a retry loop ends up "stuck in Queued" forever. Use `--force` (or
 `FORCE_PUSH=1`) only when you really want to replace the live session:
 
 ```bash
-./bin/cluster qwen4-35b-a3b status        # watch it instead of re-pushing
-./bin/cluster qwen4-35b-a3b up --force    # replace a stuck session on purpose
+./bin/cluster qwen4-35b-a3b status              # watch it instead of re-pushing
+./bin/cluster qwen4-35b-a3b up --force          # replace a stuck session on purpose
+./bin/cluster qwen4-35b-a3b-uncensored status   # same guard applies to uncensored variant
 ```
 
 On a congested T4 x2 pool Kaggle can legitimately leave a batch session
