@@ -60,13 +60,14 @@ CFG = {
     "__NGL__": "99",
     "__SPLIT_MODE__": "layer",
     # Quantized KV requires flash attention.
-    "__EXTRA_ARGS__": "-b 512 -ub 512 -ctk q8_0 -ctv q8_0",
+    # Tensor split 1.05,1.0 compensates for 21 blocks+mmproj on GPU0 vs 20 on GPU1
+    "__EXTRA_ARGS__": "-b 512 -ub 512 -ctk q8_0 -ctv q8_0 -ts 1.05,1.0",
     "__FLASH_ATTN__": "on",
 
     # --- networking ---
     "__PORT__": "8080",
     "__CTL_PORT__": "8081",
-    "__SERVE_MINUTES__": "660",
+    "__SERVE_MINUTES__": "360",
 
     # --- vision projector (optional; ~0.86 GB) ---
     "__MMPROJ_REPO__": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",

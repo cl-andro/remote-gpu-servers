@@ -185,39 +185,48 @@ session_state() {
 }
 
 # Kaggle runs ONE session per kernel: pushing again cancels the session that is
-# already queued/running and starts a new version at the back of the queue. On
-# a congested T4 x2 pool a batch session can sit in QUEUED for hours, so a retry
-# loop of `up` silently throws the queue slot away - which looks exactly like
-# "Queued never clears". Refuse while a session is live unless --force.
+# already queued/running and starts a new version at the back of the queue.
+# This version of queue_guard no longer blocks - instead, 'up' will auto-stop
+# any existing session before pushing a new one.
 queue_guard() {
-  local cmd="$1" slug state first seen=""
-  [[ "$FORCE_PUSH" == "1" ]] && return 0
-  first="$(active_slug)"
-  for slug in "$first" "$KERNEL"; do
-    [[ -n "$slug" ]] || continue
-    [[ " $seen " == *" $slug "* ]] && continue
-    seen="$seen $slug"
-    state="$(session_state "$slug")"
-    case "$state" in
-      QUEUED|PENDING|STARTING|RUNNING)
-        cat >&2 <<EOF
-
-cluster: $slug is already $state on Kaggle - not pushing again.
-
-A push creates a new version, and Kaggle cancels the session that is already
-live/pending to start it, so retrying replaces your queue slot. That is why the
-status can look permanently "Queued" while nothing new happens.
-
-EOF
-        printf '  %-46s # %s\n' "./bin/cluster $(basename "$PROJECT") status" "watch the session"
-        printf '  %-46s # %s\n' "./bin/cluster $(basename "$PROJECT") url" "fetch the tunnel when it starts"
-        printf '  %-46s # %s\n' "./bin/cluster $(basename "$PROJECT") $cmd --force" "really push anyway"
-        echo >&2
-        return 1
-        ;;
-    esac
-  done
+  # Disabled - we now handle auto-stop in 'up' command
   return 0
+}
+
+# Stop any existing session for this kernel (used by 'up' to replace live sessions)
+stop_existing_session() {
+  local state
+  state="$(session_state "$KERNEL")"
+  case "$state" in
+    QUEUED|PENDING|STARTING|RUNNING)
+      echo "Stopping existing $state session for $KERNEL ..."
+      # Try to stop gracefully via control tunnel first
+      STOP_URL="$(extract_stop_url "$KERNEL" || true)"
+      if [[ -n "$STOP_URL" ]]; then
+        python3 - "$STOP_URL" <<'PY' || true
+import sys, urllib.request
+try:
+    with urllib.request.urlopen(sys.argv[1], timeout=30) as r:
+        print(r.read().decode().strip() or f"HTTP {r.status}")
+except Exception as e:
+    print("stop request:", e)
+PY
+      fi
+      # Wait for kernel to reach terminal state
+      for _ in $(seq 1 30); do
+        state="$(kaggle kernels status "$KERNEL" 2>/dev/null | tail -1 || true)"
+        case "$state" in
+          *COMPLETE*|*ERROR*|*CANCEL*)
+            echo "Previous session stopped: $state"
+            rm -f "$ACCOUNT_STATE_URL" "$ACCOUNT_STATE_KERNEL" 2>/dev/null || true
+            return 0
+            ;;
+        esac
+        sleep 5
+      done
+      echo "Warning: previous session may still be stopping, proceeding anyway..." >&2
+      ;;
+  esac
 }
 
 # Regenerate + push + start, clearing the cached tunnel files.
@@ -235,13 +244,10 @@ case "$CMD" in
     push_kernel
     ;;
   up)
-    PUSHED=0
-    if queue_guard up; then
-      push_kernel
-      PUSHED=1
-    else
-      echo "waiting on the session that is already on Kaggle (no new version) ..." >&2
-    fi
+    # Auto-stop any existing session before pushing new version
+    stop_existing_session
+    push_kernel
+    PUSHED=1
     URL=""
     if [[ "$PUSHED" == "0" && -s "$URL_FILE" ]]; then
       URL="$(cat "$URL_FILE")"

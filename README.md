@@ -28,6 +28,7 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 ### 🎨 Image Generation
 | Project | Model | Type | Size | Steps / Ctx | Best for |
 | --- | --- | --- | --- | --- | --- |
+| [`ideogram-4.6-dev/`](ideogram-4.6-dev/) | Ideogram 4.6 Dev | 9B DiT (fp8) | 21 GB | 28 steps | 🎨 Best-in-class text rendering, native 4K, precise edit, graphic design |
 | [`z-image-turbo/`](z-image-turbo/) | Z-Image-Turbo (Alibaba) | 6B S3-DiT (BF16) | 12.0 GB | 8 steps | ⚡ Ultra-fast photorealism, world leader thumbnails & bilingual text |
 | [`flux1-schnell/`](flux1-schnell/) | FLUX.1-schnell | 12B MMDiT (GGUF Q4_K_S) | 6.3 GB | 4 steps | SOTA photorealistic diffusion transformer |
 | [`omnigen/`](omnigen/) | OmniGen-v1 (BAAI) | 3.8B Unified Multimodal | 7.7 GB | 30 steps | 🏆 Multi-subject thumbnails, reference photo composition |
@@ -80,6 +81,7 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | [`qwen2.5-vl-7b/`](qwen2.5-vl-7b/) | Qwen2.5-VL-7B-Instruct | 7B + mmproj F16 | 5.6 GB | 32k | Scanned documents, OCR, charts & screen grounding |
 | [`minicpm-v-2_6/`](minicpm-v-2_6/) | MiniCPM-V-2.6 | 8B + mmproj F16 | 5.3 GB | 32k | High-res table extraction & multi-image comparison |
 | [`muse-glimmer-30b/`](muse-glimmer-30b/) | Muse-Glimmer-30B | Dense 30B + vision + draft | 19.8 GB | 65k | Dense multimodal reasoning + speculative decoding |
+| [`muse-glimmer-1.5-30b/`](muse-glimmer-1.5-30b/) | Muse-Glimmer-1.5-30B (Meta) | Dense 30B + vision + DFlash-2 drafter (UD-Q4_K_XL) | 19.2 GB | 256k (1M native) | 🆕 Newer dense VLM: video input, controllable reasoning effort |
 | [`wepocket-1.0-4b/`](wepocket-1.0-4b/) | WePocketModel-1.0-4B (Tencent WeChat AI) | Dense 4.2B hybrid (SSM+full attn) + CLIP vision tower (Q4_K_M) | 3.1 GB | 131k (256k native) | 📱 One model, three tasks: image Q&A/OCR, 2048-d multimodal embeddings (MRL) & structured decisions |
 
 ### 🛠️ Agentic Tool-Use & Long Context
@@ -93,6 +95,7 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | [`hermes-3-8b/`](hermes-3-8b/) | Hermes-3-Llama-3.1-8B | Dense 8B (Q4_K_M) | 4.6 GB | 32k | Autonomous agents, structured JSON & tool calling |
 | [`gpt-oss-20b/`](gpt-oss-20b/) | gpt-oss-20b | MoE 21B / 3.6B active | 12.1 GB | 65k | Lightweight MoE agentic loop, low memory footprint |
 | [`nemotron-3.5-lightning-30b/`](nemotron-3.5-lightning-30b/) | Nemotron-3.5-Lightning-30B-A3B (NVIDIA) | Mamba-2 + MoE 30B / 3B active (Q4_0) | 18.9 GB | 32k (1M native) | ⚡ Fast hybrid MoE: reasoning, tool use & long context |
+| [`nemotron-labs-cascade-3-30b-a3b/`](nemotron-labs-cascade-3-30b-a3b/) | Nemotron-Labs-Cascade-3-30B-A3B (NVIDIA) | Mamba-2 + MoE 30B / 3B active (LayerFit-IQ4_NL) | 18.0 GB | 256k (1M native) | 🏆 Agentic coding & tool use: 79.2 SWE Pro V2-Hard, 85.3 Terminal Bench 2.1 |
 | [`mistral-nemo-12b/`](mistral-nemo-12b/) | Mistral-Nemo-Instruct | Dense 12.2B (Q4_K_M) | 7.0 GB | 65k | 128k long-doc synthesis & Tekken multilingual tokenizer |
 | [`diffusiongemma-26b-a4b/`](diffusiongemma-26b-a4b/) | DiffusionGemma-26B-A4B (Google) | Diffusion MoE 26B / 3.8B active (Q4_K_M) | 16.8 GB | 16k (256k native) | ⚡ Block diffusion: 256-token canvas denoised 48 steps (llama.cpp fork build), MoE efficiency |
 | [`qwen3.6-35b-a3b/`](qwen3.6-35b-a3b/) | Qwen3.6-35B-A3B (Alibaba) | MoE 35B / 3B active + vision (UD-Q3_K_M) | 17.5 GB | 131k (256k native) | 🏆 Newest Qwen MoE, vision, tool calling, agentic workflows |

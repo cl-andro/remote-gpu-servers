@@ -23,7 +23,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from cells import CELLS, FLUX_CELLS, FLUX_FACE_CELLS, SDXL_CELLS, OMNIGEN_CELLS, JANUS_CELLS, Z_IMAGE_CELLS, PARSE_CELLS, MING_CELLS, SENSENOVA_CELLS, UNLIMITED_OCR_CELLS, XIAOMI_OCR_CELLS, SD_CHECKPOINT_CELLS, CELL_1_ENV, CELL_2_MODEL, CELL_5_KEEPALIVE  # noqa: E402
+from cells import CELLS, FLUX_CELLS, FLUX_FACE_CELLS, SDXL_CELLS, OMNIGEN_CELLS, JANUS_CELLS, Z_IMAGE_CELLS, PARSE_CELLS, MING_CELLS, SENSENOVA_CELLS, UNLIMITED_OCR_CELLS, XIAOMI_OCR_CELLS, SD_CHECKPOINT_CELLS, IDEOGRAM_CELLS, CELL_1_ENV, CELL_2_MODEL, CELL_5_KEEPALIVE  # noqa: E402
 from edge0_cells import CELL_EDGE0_BUILD, CELL_EDGE0_SERVE  # noqa: E402
 from diffusion_cells import CELL_DIFFUSION_BUILD, CELL_DIFFUSION_SERVE  # noqa: E402
 from ink2_cells import CELL_INK2_SETUP, CELL_INK2_SERVE, CELL_INK2_KEEPALIVE  # noqa: E402
@@ -110,6 +110,17 @@ REQUIRED_ZIMAGE = (
 
 DEFAULTS_ZIMAGE = {
     "__DEFAULT_STEPS__": "9",
+    "__DEFAULT_WIDTH__": "1024",
+    "__DEFAULT_HEIGHT__": "1024",
+}
+
+REQUIRED_IDEOGRAM = (
+    "__PROJECT_NAME__", "__MODEL_REPO__", "__PORT__", "__CTL_PORT__",
+    "__SERVE_MINUTES__", "__MODEL_ALIAS__",
+)
+
+DEFAULTS_IDEOGRAM = {
+    "__DEFAULT_STEPS__": "28",
     "__DEFAULT_WIDTH__": "1024",
     "__DEFAULT_HEIGHT__": "1024",
 }
@@ -379,6 +390,9 @@ def load_cfg(project_dir: str) -> dict:
     elif model_type == "zimage":
         defaults = dict(DEFAULTS_ZIMAGE)
         required = REQUIRED_ZIMAGE
+    elif model_type == "ideogram":
+        defaults = dict(DEFAULTS_IDEOGRAM)
+        required = REQUIRED_IDEOGRAM
     elif model_type in ("parse", "nemotron-parse"):
         defaults = dict(DEFAULTS_PARSE)
         required = REQUIRED_PARSE
@@ -471,6 +485,8 @@ def main() -> None:
         template_cells = JANUS_CELLS
     elif model_type == "zimage":
         template_cells = Z_IMAGE_CELLS
+    elif model_type == "ideogram":
+        template_cells = IDEOGRAM_CELLS
     elif model_type in ("parse", "nemotron-parse"):
         template_cells = PARSE_CELLS
     elif model_type in ("ming-tts", "tts", "ming"):

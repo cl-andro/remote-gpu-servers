@@ -35,6 +35,9 @@ ACCOUNT_SUBDOMAINS = {
     4: "https://ai4.883742.xyz",
 }
 
+# Modal deployment detection: projects with modal_endpoint.txt are considered "running"
+# via Modal serverless (HTTPS endpoint, auto-scales to zero).
+
 # Model types that have /v1/chat/completions and therefore make sense in opencode.
 # Everything else (image gen, OCR, TTS, parser) is managed by its own CLI.
 NON_CHAT_TYPES = {
@@ -232,6 +235,18 @@ def main():
                     break
             running_acc[acc] = found
 
+    # ---- Detect Modal deployments (modal_endpoint.txt in project dir) ----
+    modal_endpoints = {}  # project_dir_name -> endpoint URL
+    for p in projects:
+        modal_file = p["path"] / "modal_endpoint.txt"
+        if modal_file.exists():
+            url = modal_file.read_text().strip()
+            if url:
+                modal_endpoints[p["dir"]] = url
+                # Mark as running via Modal
+                running_acc.setdefault(0, False)  # dummy acc 0 for Modal
+                # We'll handle Modal separately in provider creation
+
     # ---- Build opencode providers: EVERY project, one provider each ----
     providers = {}
     running_instances = []
@@ -241,26 +256,39 @@ def main():
         acc = p["acc"]
         subdomain = ACCOUNT_SUBDOMAINS.get(acc, "https://ai.883742.xyz")
         alias = p["alias"]
-        model_id = f"{alias}-acc{acc}"
-        provider_key = f"cluster-{p['dir']}-acc{acc}"
+        
+        # Check for Modal endpoint (takes precedence over Kaggle subdomain)
+        modal_url = modal_endpoints.get(p["dir"])
+        if modal_url:
+            # Modal deployment: use direct HTTPS endpoint
+            provider_key = f"modal-{p['dir']}"
+            model_id = f"{alias}-modal"
+            base_url = modal_url.rstrip('/') + "/v1"
+            is_running = True
+            model_name = f"{p['name']} · Modal (running)"
+            running_instances.append({**p, "model_id": model_id, "provider": provider_key})
+        else:
+            # Kaggle cluster deployment
+            provider_key = f"cluster-{p['dir']}-acc{acc}"
+            model_id = f"{alias}-acc{acc}"
+            base_url = f"{subdomain}/v1"
+            is_running = running_acc.get(acc, False) and p["kid"] == live_kernel.get(acc, "")
+            model_name = f"{p['name']} · Account {acc}"
+            if is_running:
+                model_name += " (running)"
+                running_instances.append({**p, "model_id": model_id, "provider": provider_key})
+            else:
+                model_name += " (not running)"
+                idle_instances.append({**p, "model_id": model_id, "provider": provider_key})
 
-        is_running = running_acc.get(acc, False) and p["kid"] == live_kernel.get(acc, "")
         usable = max(2048, p["ctx"] - max(2048, p["ctx"] // 4) - 512)
         output = max(2048, min(8192, p["ctx"] // 4))
 
-        model_name = f"{p['name']} · Account {acc}"
-        if is_running:
-            model_name += " (running)"
-            running_instances.append({**p, "model_id": model_id, "provider": provider_key})
-        else:
-            model_name += " (not running)"
-            idle_instances.append({**p, "model_id": model_id, "provider": provider_key})
-
         providers[provider_key] = {
             "npm": "@ai-sdk/openai-compatible",
-            "name": f"Cluster {p['dir']} (Account {acc})",
+            "name": f"{'Modal' if modal_url else 'Cluster'} {p['dir']} ({'Modal' if modal_url else f'Account {acc}'})",
             "options": {
-                "baseURL": f"{subdomain}/v1",
+                "baseURL": base_url,
                 "apiKey": api_key,
             },
             "models": {
@@ -286,7 +314,12 @@ def main():
     # Global config: prefer a running instance for immediate usability.
     is_global = write_global
     if primary_meta:
-        default_model = f"cluster-{primary_meta['dir']}-acc{primary_meta['acc']}/{primary_meta['alias']}-acc{primary_meta['acc']}"
+        # Check if primary project has Modal endpoint
+        modal_url = modal_endpoints.get(primary_meta["dir"])
+        if modal_url:
+            default_model = f"modal-{primary_meta['dir']}/{primary_meta['alias']}-modal"
+        else:
+            default_model = f"cluster-{primary_meta['dir']}-acc{primary_meta['acc']}/{primary_meta['alias']}-acc{primary_meta['acc']}"
     elif running_instances:
         # Fallback: first running instance (global only; project case handled above)
         inst = running_instances[0]
@@ -383,9 +416,17 @@ def main():
     print(f"  {len(projects)} chat-capable project(s) listed (image/OCR/TTS excluded)")
     print(f"  Running: {len(running_instances)} | Idle: {len(idle_instances)}")
     for inst in running_instances:
-        print(f"    RUNNING  acc{inst['acc']} {inst['dir']:<30} {ACCOUNT_SUBDOMAINS.get(inst['acc'],'?')}  ctx={inst['ctx']}")
+        if 'modal' in inst.get('provider', ''):
+            endpoint = modal_endpoints.get(inst['dir'], '?')
+            print(f"    RUNNING  Modal      {inst['dir']:<30} {endpoint}  ctx={inst['ctx']}")
+        else:
+            print(f"    RUNNING  acc{inst['acc']} {inst['dir']:<30} {ACCOUNT_SUBDOMAINS.get(inst['acc'],'?')}  ctx={inst['ctx']}")
     for inst in idle_instances:
-        print(f"    idle     acc{inst['acc']} {inst['dir']:<30} {ACCOUNT_SUBDOMAINS.get(inst['acc'],'?')}  ctx={inst['ctx']}")
+        if 'modal' in inst.get('provider', ''):
+            endpoint = modal_endpoints.get(inst['dir'], '?')
+            print(f"    idle     Modal      {inst['dir']:<30} {endpoint}  ctx={inst['ctx']}")
+        else:
+            print(f"    idle     acc{inst['acc']} {inst['dir']:<30} {ACCOUNT_SUBDOMAINS.get(inst['acc'],'?')}  ctx={inst['ctx']}")
     print(f"  Default model: {cfg.get('model', '(kept existing)')}")
     print(f"  buffer: {buffer}  auto-compact: {auto_compact}")
 

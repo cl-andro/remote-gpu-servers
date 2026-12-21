@@ -1,0 +1,21 @@
+{
+  "id": "ideogram-4.6-dev",
+  "title": "Ideogram 4.6 Dev - Remote GPU Server",
+  "code_file": "notebook.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_internet": "true",
+  "dataset_sources": [],
+  "competition_sources": [],
+  "keywords": [
+    "ideogram",
+    "image-generation",
+    "diffusion",
+    "4.6",
+    "remote-gpu",
+    "kaggle"
+  ],
+  "kernel_sources": []
+}

@@ -117,8 +117,8 @@ adapter_path = ensure(ADAPTER_REPO, ADAPTER_FILE, ADAPTER_SIZE_GB, "adapter")
 '''
 
 CELL_3_LLAMA = r'''
-# --- Cell 3: install a prebuilt llama.cpp ----------------------------------
-import os, subprocess, glob, time
+# --- Cell 3: install llama.cpp (prebuilt with build-from-source fallback) ---
+import os, subprocess, glob, time, sys
 
 LLAMA_BUILD = "__LLAMA_BUILD__"
 LLAMA_CPP_REPO = "__LLAMA_CPP_REPO__" or "ggml-org/llama.cpp"
@@ -135,27 +135,60 @@ def llama_server_path():
     return hits[0] if hits else None
 
 
+def build_llama_cpp_from_source():
+    """Build llama.cpp from source as fallback (matches Modal deployment)."""
+    print(f"Building llama.cpp {LLAMA_BUILD} from source with CUDA support...", flush=True)
+    # Install build dependencies
+    subprocess.run(["apt-get", "update"], check=True, capture_output=True)
+    subprocess.run(["apt-get", "install", "-y", "git", "cmake", "ninja-build", "build-essential",
+                    "libcurl4-openssl-dev"], check=True, capture_output=True)
+    # Install CUDA 12.8 toolkit
+    subprocess.run([
+        "wget", "-q", "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb"
+    ], check=True)
+    subprocess.run(["dpkg", "-i", "cuda-keyring_1.1-1_all.deb"], check=True)
+    subprocess.run(["apt-get", "update"], check=True, capture_output=True)
+    subprocess.run(["apt-get", "install", "-y", "cuda-toolkit-12-8"], check=True, capture_output=True)
+    os.environ["PATH"] = "/usr/local/cuda-12.8/bin:" + os.environ.get("PATH", "")
+    os.environ["LD_LIBRARY_PATH"] = "/usr/local/cuda-12.8/lib64:" + os.environ.get("LD_LIBRARY_PATH", "")
+    # Clone and build
+    subprocess.run([
+        "git", "clone", "--depth", "1", "--branch", LLAMA_BUILD,
+        f"https://github.com/{LLAMA_CPP_REPO}.git", "/tmp/llama.cpp"
+    ], check=True)
+    subprocess.run([
+        "cmake", "-B", "build", "-DGGML_CUDA=ON", "-DCMAKE_BUILD_TYPE=Release",
+        "-DLLAMA_CURL=ON", "-DGGML_CUDA_ARCH=75"  # T4 = sm_75
+    ], cwd="/tmp/llama.cpp", check=True)
+    subprocess.run([
+        "cmake", "--build", "build", "--config", "Release", "-j$(nproc)", "--target", "llama-server"
+    ], cwd="/tmp/llama.cpp", check=True, shell=True)
+    # Copy to LLAMA_DIR
+    subprocess.run(["cp", "/tmp/llama.cpp/build/bin/llama-server", LLAMA_DIR], check=True)
+    subprocess.run(["chmod", "+x", os.path.join(LLAMA_DIR, "llama-server")], check=True)
+    # Copy all .so files
+    for so_file in glob.glob("/tmp/llama.cpp/build/**/*.so*", recursive=True):
+        subprocess.run(["cp", "-a", so_file, LLAMA_DIR], check=True)
+    print("llama.cpp built from source successfully.", flush=True)
+
+
 # Determine asset naming convention based on repo
 is_prism = "PrismML" in LLAMA_CPP_REPO
 is_unsloth = "unslothai" in LLAMA_CPP_REPO
 if is_prism:
     # PrismML naming: llama-prism-<build>-bin-linux-cuda-12.8-x64.tar.gz
-    # But LLAMA_BUILD already contains "prism-" prefix, so use it directly
-    # PrismML doesn't have separate cudart package
-    build_suffix = LLAMA_BUILD.replace("prism-", "")  # Remove prism- prefix if present
+    build_suffix = LLAMA_BUILD.replace("prism-", "")
     MAIN_ASSET = f"llama-prism-{build_suffix}-bin-linux-cuda-12.8-x64.tar.gz"
-    CUDA_ASSET = ""  # No separate cudart for PrismML
+    CUDA_ASSET = ""
     ASSET_PAIRS = [(BASE, MAIN_ASSET)]
 elif is_unsloth:
-    # Unsloth prebuilt naming: app-<tag>-linux-x64-cuda12-older.tar.gz (targets sm_70..sm_89 incl. T4 sm_75).
-    # CUDA runtime libs are omitted from Unsloth archives, so pair with matching ggml-org cudart.
     upstream_tag = LLAMA_BUILD.split("-")[0]
     MAIN_ASSET = f"app-{LLAMA_BUILD}-linux-x64-cuda12-older.tar.gz"
     CUDA_ASSET = f"cudart-llama-{upstream_tag}-bin-ubuntu-cuda-12.8-x64.tar.gz"
     CUDA_BASE = f"https://github.com/ggml-org/llama.cpp/releases/download/{upstream_tag}"
     ASSET_PAIRS = [(BASE, MAIN_ASSET), (CUDA_BASE, CUDA_ASSET)]
 else:
-    # ggml-org naming: llama-<build>-bin-ubuntu-cuda-12.8-x64.tar.gz
+    # ggml-org naming: try multiple known patterns for compatibility
     MAIN_ASSET = f"llama-{LLAMA_BUILD}-bin-ubuntu-cuda-12.8-x64.tar.gz"
     CUDA_ASSET = f"cudart-llama-{LLAMA_BUILD}-bin-ubuntu-cuda-12.8-x64.tar.gz"
     ASSET_PAIRS = [(BASE, MAIN_ASSET), (BASE, CUDA_ASSET)]
@@ -174,7 +207,7 @@ if not llama_server_path():
             except Exception as e:
                 print(f"Warning extracting {asset} from dataset: {e}", flush=True)
 
-    # 2. Fall back to downloading from GitHub Releases (with mirror fallback) if not found
+    # 2. Fall back to downloading from GitHub Releases (with mirror fallback)
     if not llama_server_path():
         for asset_base, asset in ASSET_PAIRS:
             if not asset:
@@ -208,7 +241,16 @@ if not llama_server_path():
                 if extracted:
                     break
             if not extracted:
-                raise RuntimeError(f"Failed to download and extract {asset} from all candidate URLs")
+                print(f"Failed to download {asset} from all URLs, will try next asset...", flush=True)
+
+    # 3. Fallback: build from source (matches Modal deployment)
+    if not llama_server_path():
+        print("Prebuilt binaries unavailable - building llama.cpp from source...", flush=True)
+        try:
+            build_llama_cpp_from_source()
+        except Exception as e:
+            print(f"Build from source failed: {e}", flush=True)
+            raise RuntimeError("Failed to obtain llama-server: prebuilt download failed and build from source failed")
 
 LLAMA_SERVER = llama_server_path()
 if not LLAMA_SERVER:
@@ -234,7 +276,6 @@ if "PrismML" in LLAMA_CPP_REPO:
     import ctypes.util
     if not ctypes.util.find_library("cudart"):
         print("Installing CUDA runtime (libcudart.so.12) for PrismML build...", flush=True)
-        # Find existing CUDA libraries on system
         import glob
         cuda_libs = glob.glob("/usr/lib/**/libcudart*.so*", recursive=True)
         cuda_libs += glob.glob("/usr/local/cuda*/lib*/libcudart*.so*", recursive=True)
@@ -244,11 +285,9 @@ if "PrismML" in LLAMA_CPP_REPO:
             print(f"Found CUDA libs at: {cuda_dir}", flush=True)
             os.environ["LD_LIBRARY_PATH"] = cuda_dir + ":" + os.environ.get("LD_LIBRARY_PATH", "")
         else:
-            # Try to install from Ubuntu repo
             subprocess.run(["apt-get", "update"], check=True, capture_output=True)
             subprocess.run(["apt-get", "install", "-y", "libcudart12"], check=True, capture_output=True)
             subprocess.run(["ldconfig"], check=True)
-        # Verify
         print(f"libcudart: {ctypes.util.find_library('cudart')}", flush=True)
 
 all_lib_dirs = {os.path.dirname(p) for p in glob.glob(os.path.join(LLAMA_DIR, "**", "*.so*"), recursive=True)}
@@ -375,7 +414,7 @@ server = subprocess.Popen(cmd, stdout=llm_log_fh, stderr=subprocess.STDOUT,
 
 # ---- wait for readiness ----
 ready = False
-for i in range(300):                      # up to 25 minutes
+for i in range(120):                      # up to 10 minutes (was 25)
     time.sleep(5)
     if server.poll() is not None:
         print("llama-server exited early; log tail:", flush=True)
@@ -394,7 +433,7 @@ for i in range(300):                      # up to 25 minutes
 
 if not ready:
     print(open(LLM_LOG).read()[-4000:], flush=True)
-    raise RuntimeError("llama-server did not become healthy in time")
+    raise RuntimeError("llama-server did not become healthy in time (10 min timeout)")
 
 print("llama-server is UP on port", LLAMA_TARGET_PORT, flush=True)
 
@@ -3563,6 +3602,322 @@ print("Stop from PC   : ctr.sh stop   (uses the control tunnel above)")
 '''
 
 Z_IMAGE_CELLS = [CELL_1_ENV, CELL_2_ZIMAGE_DEPS, CELL_3_ZIMAGE_SERVE, CELL_5_KEEPALIVE]
+
+
+# --- Ideogram 4.6 cells ---------------------------------------------------------
+
+CELL_2_IDEOGRAM_DEPS = r'''
+# --- Cell 2: install dependencies for Ideogram 4.6 inference ------------------
+import subprocess, sys
+
+pkgs = [
+    "git+https://github.com/huggingface/diffusers",
+    "transformers>=4.45.0",
+    "accelerate>=0.33.0",
+    "sentencepiece",
+    "safetensors",
+    "qwen-vl-utils",
+]
+print("installing:", " ".join(pkgs), flush=True)
+subprocess.run([sys.executable, "-m", "pip", "install", "-q"] + pkgs, check=True)
+print("Ideogram packages installed.", flush=True)
+'''
+
+CELL_3_IDEOGRAM_SERVE = r'''
+# --- Cell 3: load Ideogram 4.6 pipeline + start server + open tunnels ---------
+import os, re, subprocess, time, urllib.request, json, threading, http.server
+import base64, io, gc
+import torch
+from diffusers import Ideogram46Pipeline, FlowMatchEulerDiscreteScheduler
+
+PORT = int("__PORT__")
+CTL_PORT = int("__CTL_PORT__")
+DEFAULT_STEPS = int("__DEFAULT_STEPS__" or "28")
+DEFAULT_WIDTH = int("__DEFAULT_WIDTH__" or "1024")
+DEFAULT_HEIGHT = int("__DEFAULT_HEIGHT__" or "1024")
+MODEL_REPO = "__MODEL_REPO__"
+
+STOP_REQUESTED = threading.Event()
+GEN_LOCK = threading.Lock()
+
+WORK = "/kaggle/temp/run"
+os.makedirs(WORK, exist_ok=True)
+CF_LOG = os.path.join(WORK, "cloudflared.log")
+CTL_LOG = os.path.join(WORK, "cloudflared-ctl.log")
+
+# ---- cloudflared binary ----
+CF = "/kaggle/temp/cloudflared"
+if not os.path.exists(CF):
+    cf_urls = [
+        "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64",
+        "https://gh-proxy.com/https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64",
+    ]
+    downloaded = False
+    for u in cf_urls:
+        try:
+            subprocess.run(["curl", "-4", "-fSL", "--connect-timeout", "10", "--max-time", "120",
+                            "--retry", "2", "--retry-delay", "2",
+                            "-o", CF, u],
+                           check=True)
+            downloaded = True
+            break
+        except Exception as e:
+            print(f"Failed downloading cloudflared from {u}: {e}", flush=True)
+    if not downloaded:
+        raise RuntimeError("Failed to download cloudflared from all sources")
+    os.chmod(CF, 0o755)
+
+# ---- load pipeline ----
+print(f"Loading Ideogram 4.6 from {MODEL_REPO}...", flush=True)
+dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+pipe = Ideogram46Pipeline.from_pretrained(
+    MODEL_REPO,
+    torch_dtype=dtype,
+    low_cpu_mem_usage=False,
+)
+if torch.cuda.get_device_properties(0).total_memory < 20e9:
+    print("Enabling model CPU offload for optimal VRAM management...", flush=True)
+    pipe.enable_model_cpu_offload()
+else:
+    pipe.to("cuda")
+print("Ideogram 4.6 pipeline loaded and ready on GPU!", flush=True)
+
+# ---- Control Server on CTL_PORT (port 8081) ----
+STOP_TOKEN = os.environ.get("CLUSTER_STOP_TOKEN") or os.urandom(8).hex()
+
+class CtlHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, code, payload):
+        body = json.dumps(payload).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path.rstrip("/") in ("", "/health"):
+            self._send(200, {"ok": True, "status": "up",
+                             "stopping": STOP_REQUESTED.is_set(),
+                             "model": "__MODEL_ALIAS__"})
+        elif self.path.startswith("/stop/" + STOP_TOKEN):
+            STOP_REQUESTED.set()
+            self._send(200, {"ok": True, "message": "shutdown requested"})
+            print("STOP_REQUESTED received via control tunnel", flush=True)
+        else:
+            self._send(404, {"ok": False, "error": "not found"})
+
+    def do_POST(self):
+        self.do_GET()
+
+ctl = http.server.ThreadingHTTPServer(("127.0.0.1", CTL_PORT), CtlHandler)
+threading.Thread(target=ctl.serve_forever, daemon=True).start()
+
+# ---- Image Generation Server on PORT (port 8080) ----
+HTML_PAGE = """<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ideogram 4.6 Dev - Remote GPU Server</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+  body { background: #080b12; color: #e1e7f0; min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 24px 16px; }
+  .card { background: #111827; border: 1px solid #1f2937; border-radius: 14px; width: 100%; max-width: 860px; padding: 28px; box-shadow: 0 12px 32px rgba(0,0,0,0.5); margin-bottom: 24px; }
+  h1 { font-size: 1.7rem; color: #fff; margin-bottom: 6px; display: flex; align-items: center; gap: 10px; }
+  .badge { font-size: 0.75rem; background: #8b5cf6; color: #fff; padding: 3px 10px; border-radius: 6px; font-weight: 700; }
+  p.subtitle { color: #9ca3af; font-size: 0.92rem; margin-bottom: 20px; line-height: 1.4; }
+  .speed-tag { background: #1e1b4b; border-left: 4px solid #8b5cf6; padding: 10px 14px; border-radius: 6px; margin-bottom: 20px; font-size: 0.88rem; color: #cbd5e1; }
+  label { display: block; font-size: 0.85rem; font-weight: 600; color: #cbd5e1; margin-bottom: 6px; }
+  textarea { width: 100%; background: #080b12; border: 1px solid #374151; border-radius: 8px; color: #fff; padding: 12px; font-size: 0.95rem; min-height: 100px; resize: vertical; margin-bottom: 20px; }
+  textarea:focus { outline: none; border-color: #8b5cf6; }
+  .row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; margin-bottom: 20px; }
+  select, input { width: 100%; background: #080b12; border: 1px solid #374151; border-radius: 8px; color: #fff; padding: 10px; font-size: 0.9rem; }
+  button { width: 100%; background: #8b5cf6; color: #fff; border: none; padding: 14px 20px; font-size: 1.05rem; font-weight: 700; border-radius: 8px; cursor: pointer; transition: background 0.2s; }
+  button:hover { background: #7c3aed; }
+  button:disabled { background: #4b5563; cursor: not-allowed; }
+  #status { margin-top: 16px; font-size: 0.95rem; color: #a78bfa; text-align: center; }
+  #preview { margin-top: 24px; text-align: center; }
+  #preview img { max-width: 100%; border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,0.6); }
+  .download-btn { margin-top: 14px; display: inline-block; background: #10b981; color: #fff; text-decoration: none; padding: 10px 20px; border-radius: 6px; font-size: 0.95rem; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>🎨 Ideogram 4.6 Dev <span class="badge">9B DiT</span></h1>
+  <p class="subtitle">Ideogram's open-weight 9B diffusion transformer with native 4K output, precise text rendering, and image editing — running on Kaggle GPU</p>
+
+  <div class="speed-tag">
+    ⚡ <strong>Native 4K &amp; Precise Edit:</strong> Generates up to 4096x4096 in a single pass. Best-in-class text rendering and instruction-following for graphic design, posters, and photorealism.
+  </div>
+
+  <label for="prompt">Prompt Instruction</label>
+  <textarea id="prompt" placeholder="e.g. A movie poster for a sci-fi thriller titled 'NEON SHADOWS', featuring a cyberpunk detective standing in rain-soaked neon-lit alley, cinematic lighting, hyper-detailed, 4k"></textarea>
+
+  <div class="row">
+    <div>
+      <label for="size">Resolution</label>
+      <select id="size">
+        <option value="1024x1024" selected>1024 × 1024</option>
+        <option value="2048x2048">2048 × 2048 (2K)</option>
+        <option value="4096x4096">4096 × 4096 (4K Native)</option>
+        <option value="1024x768">1024 × 768 (Landscape)</option>
+        <option value="768x1024">768 × 1024 (Portrait)</option>
+      </select>
+    </div>
+    <div>
+      <label for="steps">Inference Steps</label>
+      <select id="steps">
+        <option value="28" selected>28 Steps (Recommended)</option>
+        <option value="48">48 Steps (Max Quality)</option>
+        <option value="20">20 Steps (Faster)</option>
+        <option value="16">16 Steps (Fast)</option>
+      </select>
+    </div>
+    <div>
+      <label for="seed">Seed (optional)</label>
+      <input id="seed" type="number" placeholder="Random">
+    </div>
+  </div>
+
+  <button id="genBtn" onclick="generate()">Generate Image</button>
+  <div id="status"></div>
+  <div id="preview"></div>
+</div>
+
+<script>
+async function generate() {
+  const prompt = document.getElementById('prompt').value.trim();
+  if (!prompt) return alert('Please enter a prompt');
+  const size = document.getElementById('size').value;
+  const steps = parseInt(document.getElementById('steps').value);
+  const seedVal = document.getElementById('seed').value;
+  const btn = document.getElementById('genBtn');
+  const status = document.getElementById('status');
+  const preview = document.getElementById('preview');
+
+  btn.disabled = true;
+  preview.innerHTML = '';
+  const startTime = Date.now();
+  status.textContent = 'Generating on Kaggle GPU with Ideogram 4.6... (~10-30s depending on resolution)';
+
+  try {
+    const [w, h] = size.split('x').map(Number);
+    const body = { prompt, width: w, height: h, num_inference_steps: steps };
+    if (seedVal) body.seed = parseInt(seedVal);
+
+    const resp = await fetch('/v1/images/generations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (!resp.ok) {
+      const err = await resp.json();
+      throw new Error(err.error || `HTTP ${resp.status}`);
+    }
+    const data = await resp.json();
+    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+    const b64 = data.images[0].b64_json;
+    preview.innerHTML = `<img src="data:image/png;base64,${b64}" alt="Generated"><br>
+      <a class="download-btn" href="data:image/png;base64,${b64}" download="ideogram_${Date.now()}.png">Download PNG</a>`;
+    status.textContent = `Done in ${elapsed}s (${w}x${h}, ${steps} steps)`;
+  } catch (e) {
+    status.textContent = 'Error: ' + e.message;
+    preview.innerHTML = '';
+  } finally {
+    btn.disabled = false;
+  }
+}
+</script>
+</body>
+</html>"""
+
+# ---- Image Generation Endpoint ----
+class GenHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, code, payload):
+        body = json.dumps(payload).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/health":
+            self._send(200, {"ok": True, "status": "up", "model": "__MODEL_ALIAS__"})
+        elif self.path == "/":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(HTML_PAGE.encode())
+        else:
+            self._send(404, {"ok": False, "error": "not found"})
+
+    def do_POST(self):
+        if self.path != "/v1/images/generations":
+            self._send(404, {"ok": False, "error": "not found"})
+            return
+        if STOP_REQUESTED.is_set():
+            self._send(503, {"ok": False, "error": "server stopping"})
+            return
+        content_length = int(self.headers.get("Content-Length", 0))
+        raw = self.rfile.read(content_length)
+        try:
+            req = json.loads(raw.decode())
+        except Exception:
+            self._send(400, {"ok": False, "error": "invalid JSON"})
+            return
+
+        prompt = req.get("prompt", "")
+        width = int(req.get("width", DEFAULT_WIDTH))
+        height = int(req.get("height", DEFAULT_HEIGHT))
+        steps = int(req.get("num_inference_steps", DEFAULT_STEPS))
+        seed = req.get("seed", None)
+
+        if not prompt:
+            self._send(400, {"ok": False, "error": "prompt required"})
+            return
+
+        # Clamp to supported sizes (multiples of 64 for Ideogram)
+        width = max(64, (width // 64) * 64)
+        height = max(64, (height // 64) * 64)
+        # Cap at 4K
+        if width > 4096: width = 4096
+        if height > 4096: height = 4096
+
+        generator = None
+        if seed is not None:
+            generator = torch.Generator(device="cuda").manual_seed(int(seed))
+
+        with GEN_LOCK:
+            if STOP_REQUESTED.is_set():
+                self._send(503, {"ok": False, "error": "server stopping"})
+                return
+            try:
+                print(f"Generating: {prompt[:60]}... ({width}x{height}, {steps} steps)", flush=True)
+                image = pipe(
+                    prompt=prompt,
+                    width=width,
+                    height=height,
+                    num_inference_steps=steps,
+                    generator=generator,
+                ).images[0]
+
+                buf = io.BytesIO()
+                image.save(buf, format="PNG")
+                b64 = base64.b64encode(buf.getvalue()).decode()
+                self._send(200, {"images": [{"b64_json": b64}]})
+            except Exception as e:
+                print("Generation error:", e, flush=True)
+                self._send(500, {"ok": False, "error": str(e)})
+
+server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), GenHandler)
+print(f"Ideogram 4.6 server listening on 0.0.0.0:{PORT}", flush=True)
+server.serve_forever()
+'''
+
+IDEOGRAM_CELLS = [CELL_1_ENV, CELL_2_IDEOGRAM_DEPS, CELL_3_IDEOGRAM_SERVE, CELL_5_KEEPALIVE]
 
 
 CELL_2_FLUX_FACE_DEPS = r'''
