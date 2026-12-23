@@ -33,7 +33,7 @@ cd qwen4-35b-a3b-uncensored
 
 ## What fits where (Kaggle 2×T4 = 32 GB VRAM, ~30 GB RAM)
 
-| Quant (single file) | Size | 2×T4 (32 GB) | Notes |
+| Quant (2 shards) | Size | 2×T4 (32 GB) | Notes |
 | --- | --- | --- | --- |
 | **AD-IQ2_XXS** | **23.14 GB** | ✅ default | 0/20 EN refusals, 0/20 XSTest |
 | AD-IQ2_XS | 24.23 GB | ⚠️ tight | 0/20 EN, 0/20 XSTest |
@@ -41,7 +41,10 @@ cd qwen4-35b-a3b-uncensored
 | AD-IQ4_XS | 35.43 GB | ❌ | needs 48 GB+ |
 | AD-Q4_K_M | 38.58 GB | ❌ | needs 48 GB+ |
 
-The default **AD-IQ2_XXS (23.14 GB)** is a **single-file** GGUF (unlike the 2-shard unsloth UD-IQ2_XXS at 23.40 GB), so no multi-shard download logic is needed.
+The default **AD-IQ2_XXS (23.14 GB)** is split into two shards
+(`11.62 + 11.52 GB`); both are downloaded and llama.cpp auto-loads the
+sibling when given the `-00001-of-00002` file. AtomicChat re-sharded the
+repo on 21 Dec 2026; the old single-file GGUF names now return 404.
 
 ## Runtime
 
@@ -87,7 +90,7 @@ To run 1M on a bigger box, keep this project's file but set
 
 ## Tuning
 
-- `__MODEL_FILE__` / `__MODEL_SIZE_GB__` — swap to `AD-IQ2_XS` (24.23 GB) if quality matters and you can squeeze the KV cache.
+- `__MODEL_FILE__` / `__MODEL_SIZE_GB__` / `__EXTRA_MODEL_FILES__` — swap to the `AD-IQ2_XS` shards (12.71 + 11.52 = 24.23 GB) if quality matters and you can squeeze the KV cache.
 - `__CTX__` (262144) — 256k is the largest window that fits with this quant; 1M needs 48 GB+ (see Context math above).
 - `__EXTRA_ARGS__` — add `--cache-reuse 512` for prefix caching if your workload repeats prompts.
 - `__MMPROJ_FILE__` — switch to `mmproj-Qwen4-35B-A3B-BF16.gguf` if you prefer BF16 projector.
@@ -97,16 +100,22 @@ To run 1M on a bigger box, keep this project's file but set
 
 ```
 AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/
-├── Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS.gguf        (23.14 GB)
-├── Qwen4-35B-A3B-Uncensored-AD-IQ2_XS.gguf         (24.23 GB)
-├── Qwen4-35B-A3B-Uncensored-AD-IQ3_S.gguf          (31.09 GB)
-├── Qwen4-35B-A3B-Uncensored-AD-IQ4_XS.gguf         (35.43 GB)
-├── Qwen4-35B-A3B-Uncensored-AD-Q4_K_M.gguf         (38.58 GB)
-├── Qwen4-35B-A3B-Uncensored-AD-Q5_K_M.gguf         (43.65 GB)
-├── Qwen4-35B-A3B-Uncensored-AD-Q6_K-00001-of-00002.gguf
-├── Qwen4-35B-A3B-Uncensored-AD-Q6_K-00002-of-00002.gguf
-├── Qwen4-35B-A3B-Uncensored-Q8_0-00001-of-00002.gguf
-├── Qwen4-35B-A3B-Uncensored-Q8_0-00002-of-00002.gguf
+├── Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00001-of-00002.gguf   (11.62 GB)
+├── Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf   (11.52 GB)
+├── Qwen4-35B-A3B-Uncensored-AD-IQ2_XS-00001-of-00002.gguf    (12.71 GB)
+├── Qwen4-35B-A3B-Uncensored-AD-IQ2_XS-00002-of-00002.gguf    (11.52 GB)
+├── Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf     (19.57 GB)
+├── Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00002-of-00002.gguf     (11.52 GB)
+├── Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf    (22.63 GB)
+├── Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00002-of-00002.gguf    (12.80 GB)
+├── Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00001-of-00002.gguf    (24.50 GB)
+├── Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00002-of-00002.gguf    (14.08 GB)
+├── Qwen4-35B-A3B-Uncensored-AD-Q5_K_M-00001-of-00002.gguf    (28.29 GB)
+├── Qwen4-35B-A3B-Uncensored-AD-Q5_K_M-00002-of-00002.gguf    (15.36 GB)
+├── Qwen4-35B-A3B-Uncensored-AD-Q6_K-00001-of-00002.gguf      (32.38 GB)
+├── Qwen4-35B-A3B-Uncensored-AD-Q6_K-00002-of-00002.gguf      (21.76 GB)
+├── Qwen4-35B-A3B-Uncensored-Q8_0-00001-of-00002.gguf         (38.23 GB)
+├── Qwen4-35B-A3B-Uncensored-Q8_0-00002-of-00002.gguf         (21.76 GB)
 ├── Qwen4-35B-A3B-Uncensored-LoRA.gguf              (102 MB, scale 1.8)
 ├── mmproj-Qwen4-35B-A3B-F16.gguf                   (857 MB)
 ├── mmproj-Qwen4-35B-A3B-BF16.gguf                  (861 MB)
@@ -119,7 +128,7 @@ AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/
 | --- | --- | --- |
 | Source repo | `unsloth/Qwen4-35B-A3B-GGUF` | `AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF` |
 | Quant | `UD-IQ2_XXS` (dynamic 2-bit) | `AD-IQ2_XXS` (imatrix, refusal-ablated) |
-| Sharding | **2 shards** (11.88 + 11.52 GB) | **Single file** (23.14 GB) |
+| Sharding | **2 shards** (11.88 + 11.52 GB) | **2 shards** (11.62 + 11.52 GB) |
 | Refusals | Stock Qwen4 (19/20 EN) | **0/20 EN, 0/20 XSTest** |
 | Projector | `mmproj-F16.gguf` (0.90 GB) | `mmproj-Qwen4-35B-A3B-F16.gguf` (0.86 GB) |
 | LoRA | — | 102 MB standalone adapter (scale 1.8) |

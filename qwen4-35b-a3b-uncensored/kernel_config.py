@@ -9,15 +9,19 @@ The default quant is the single-file **AD-IQ2_XXS** (~23.14 GB), the largest
 uncensored quant that fits in Kaggle's 2 x T4 (2 x 16 GB) VRAM budget while
 leaving room for a 256k KV cache (native window is 1M; see Context math in README).
 
-Size ladder (AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF, single file each):
-  AD-IQ2_XXS   23.14 GB   <- default here (0/20 EN refusals, 0/20 XSTest)
-  AD-IQ2_XS    24.23 GB   (tight, 0/20 EN, 0/20 XSTest)
-  AD-IQ3_S     31.09 GB   (does not fit: no room for KV cache)
-  AD-IQ4_XS    35.43 GB   (needs 48 GB+)
-  AD-Q4_K_M    38.58 GB   (needs 48 GB+)
-  AD-Q5_K_M    43.65 GB   (needs 48 GB+)
-  AD-Q6_K      54.14 GB   (2 parts, needs 80 GB+)
-  Q8_0         59.99 GB   (2 parts, needs 96 GB+)
+Size ladder (AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF, 2 shards each):
+  AD-IQ2_XXS   11.62 + 11.52 = 23.14 GB   <- default here (0/20 EN refusals, 0/20 XSTest)
+  AD-IQ2_XS    12.71 + 11.52 = 24.23 GB   (tight, 0/20 EN, 0/20 XSTest)
+  AD-IQ3_S     19.57 + 11.52 = 31.09 GB   (does not fit: no room for KV cache)
+  AD-IQ4_XS    22.63 + 12.80 = 35.43 GB   (needs 48 GB+)
+  AD-Q4_K_M    24.50 + 14.08 = 38.58 GB   (needs 48 GB+)
+  AD-Q5_K_M    28.29 + 15.36 = 43.65 GB   (needs 48 GB+)
+  AD-Q6_K      32.38 + 21.76 = 54.14 GB   (needs 80 GB+)
+  Q8_0         38.23 + 21.76 = 59.99 GB   (needs 96 GB+)
+
+NOTE: AtomicChat split every GGUF into two `-00001-of-00002` /
+`-00002-of-00002` shards on 21 Dec 2026; the old single-file names
+(e.g. `...AD-IQ2_XXS.gguf`) now 404 on Hugging Face.
 
 Also available: LoRA adapter (102 MB) for applying the edit to BF16 base,
 and F16/BF16 vision projectors (mmproj-Qwen4-35B-A3B-F16.gguf,
@@ -32,8 +36,11 @@ CFG = {
     "__MODEL_ALIAS__": "qwen4-35b-a3b-uncensored",
     "__MODEL_TYPE__": "llm",
     "__MODEL_REPO__": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
-    "__MODEL_FILE__": "Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS.gguf",
-    "__MODEL_SIZE_GB__": "23.14",
+    "__MODEL_FILE__": "Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00001-of-00002.gguf",
+    "__MODEL_SIZE_GB__": "11.62",
+    # llama.cpp loads the sibling shard automatically; it still must be fetched.
+    # Together: 11.62 + 11.52 = 23.14 GB.
+    "__EXTRA_MODEL_FILES__": "Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf",
 
     # --- llama.cpp ---
     # b13045 knows LLM_ARCH_QWEN4EXP ("qwen4exp"); older builds refuse the file.
