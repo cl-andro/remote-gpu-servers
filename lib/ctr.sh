@@ -227,9 +227,13 @@ case "$CMD" in
       fi
       if [[ "$K_STATE" == "QUEUED" && "$i" == "5" ]]; then
         cat >&2 <<'EOF'
-  still QUEUED: Kaggle's T4 x2 pool is congested (a batch session can wait hours).
-  Leave it alone - do NOT run `up`/`push` again, that cancels it. Watch with
-  `status`; `logs`/`follow` may return HTTP 500, which is Kaggle-side too.
+  still QUEUED: Kaggle's T4 x2 batch/CLI queue is currently stuck for many
+  accounts (known Kaggle-side issue: `kaggle kernels push` / Save & Run All
+  batch runs sit in QUEUED while an interactive browser session starts in
+  ~1 minute on the same account). Do NOT run `up`/`push` again — every push
+  cancels the queued version and restarts the wait. Workarounds: start the
+  notebook interactively from the Kaggle web UI (GPU T4 x2 + Run All), or
+  try another account in the pool (`up2`/`up3`/`up4`).
 EOF
       fi
       if [[ "$K_STATUS" =~ [Ee][Rr][Rr][Oo][Rr] || "$K_STATUS" =~ \.CANCELL?ED ]]; then

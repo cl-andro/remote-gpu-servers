@@ -347,6 +347,18 @@ On a congested T4 x2 pool Kaggle can legitimately leave a batch session
 kernels and interactive sessions usually start normally). `kaggle kernels logs`
 can also return `HTTP 500` during those incidents; `status` still works.
 
+Known Kaggle issue (Nov–Dec 2026): T4 x2 **batch** sessions created by
+`kaggle kernels push` or web "Save & Run All" can stay `QUEUED` indefinitely
+even with quota available, while an **interactive** browser session with GPU
+T4 x2 starts in about a minute on the same account. The CLI push metadata is
+not the cause (a manually created notebook has the same `machine_shape:
+NvidiaTeslaT4` + `enable_gpu: true`, and CLI 2.2.5/2.2.6 send the same
+`SAVE_AND_RUN_ALL` request). Workarounds: start the notebook interactively
+from the Kaggle web UI (`Run All`), try another account (`up2`/`up3`/`up4`),
+or drive an interactive session through the Kaggle session API. Do not keep
+re-running `up`/`push`: each call cancels the queued version and restarts the
+wait.
+
 ## Performance on 2× T4 (why "32 GB of GPU" still feels slow)
 
 Kaggle gives you **two 16 GB Tesla T4s**, not one 32 GB GPU. They are 2018 cards
