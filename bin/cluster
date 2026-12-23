@@ -7,7 +7,6 @@
 #
 #   ./bin/cluster list                 show projects and their live status
 #   ./bin/cluster <project> up         push the kernel and wait for the URL
-#   ./bin/cluster <project> up --force push even if a session is already queued/running
 #   ./bin/cluster <project> up1..up4   push to specific Kaggle account (1-4)
 #   ./bin/cluster <project> agent      launch opencode against the tunnel
 #   ./bin/cluster <project> agent1..agent4  launch opencode with specific account

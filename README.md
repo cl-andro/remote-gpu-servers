@@ -327,16 +327,20 @@ cd qwen3-coder-30b
 | `stop-url` | print/cache the current stop URL |
 | `output` | download the run's output files |
 
-`push` and `up` refuse to push while the kernel is already **`QUEUED`** or
-**`RUNNING`**, because a push replaces that session and cancels it — which is
-how a retry loop ends up "stuck in Queued" forever. Use `--force` (or
-`FORCE_PUSH=1`) only when you really want to replace the live session:
+`push` and `up` never block on or stop a live kernel. To run the same model
+twice in one Kaggle account, give each copy its own kernel title in
+`kernel-metadata.json` (each title is a separate Kaggle kernel slug), so one
+copy's push/run never touches the other's session:
 
 ```bash
-./bin/cluster qwen4-35b-a3b status              # watch it instead of re-pushing
-./bin/cluster qwen4-35b-a3b up --force          # replace a stuck session on purpose
-./bin/cluster qwen4-35b-a3b-uncensored status   # same guard applies to uncensored variant
+cp -r qwen4-35b-a3b-uncensored qwen4-35b-a3b-uncensored-2
+# set a unique "title" (and "id") in qwen4-35b-a3b-uncensored-2/kernel-metadata.json
+./bin/cluster qwen4-35b-a3b-uncensored-2 up1   # separate run on account 1
 ```
+
+Pushing the same kernel slug again still replaces that slug's version on
+Kaggle (Kaggle allows one session per kernel), so use distinct titles for
+concurrent runs.
 
 On a congested T4 x2 pool Kaggle can legitimately leave a batch session
 `QUEUED` for hours (it is a platform-side queue, not a quota problem — CPU

@@ -6,7 +6,7 @@
 #     ./saluki/ctr.sh push
 #
 #   push      regenerate notebook.ipynb and push it to Kaggle, starting the run
-#   up        push (unless a session is already live) then wait for the URL
+#   up        push then wait for the URL
 #   url       fetch the public tunnel URL from the live run logs -> url.txt
 #   status    kernel run status
 #   logs      print the log so far
@@ -17,20 +17,19 @@
 #   test      health check + a sample chat through the tunnel
 #   bench     measure prefill/decode tok/s (server timings + log checks)
 #
-# `push`/`up` refuse to push while the kernel is already QUEUED or RUNNING,
-# because a push cancels that session and loses its queue slot. Pass --force
-# (or FORCE_PUSH=1) to replace the live session anyway.
+# push/up never block on or stop an existing session. To run the same model
+# twice in one account, give each copy its own kernel title in
+# kernel-metadata.json (distinct Kaggle kernel slug); each keeps its own run.
 #
 # The Kaggle token is read from <repo-root>/.env (KGAT_...).
 set -euo pipefail
 
 PROJECT=""
-FORCE_PUSH="${FORCE_PUSH:-0}"
 REMAINING=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --project) PROJECT="$2"; shift 2 ;;
-    --force)   FORCE_PUSH=1; shift ;;
+    --force)   shift ;;   # legacy no-op: no guard exists to bypass
     *)         REMAINING+=("$1"); shift ;;
   esac
 done
@@ -184,68 +183,23 @@ session_state() {
     | sed 's/^KernelWorkerStatus\.//' || true
 }
 
-# Kaggle runs ONE session per kernel: pushing again cancels the session that is
-# already queued/running and starts a new version at the back of the queue.
-# This version of queue_guard no longer blocks - instead, 'up' will auto-stop
-# any existing session before pushing a new one.
-queue_guard() {
-  # Disabled - we now handle auto-stop in 'up' command
-  return 0
-}
-
-# Stop any existing session for this kernel (used by 'up' to replace live sessions)
-stop_existing_session() {
-  local state
-  state="$(session_state "$KERNEL")"
-  case "$state" in
-    QUEUED|PENDING|STARTING|RUNNING)
-      echo "Stopping existing $state session for $KERNEL ..."
-      # Try to stop gracefully via control tunnel first
-      STOP_URL="$(extract_stop_url "$KERNEL" || true)"
-      if [[ -n "$STOP_URL" ]]; then
-        python3 - "$STOP_URL" <<'PY' || true
-import sys, urllib.request
-try:
-    with urllib.request.urlopen(sys.argv[1], timeout=30) as r:
-        print(r.read().decode().strip() or f"HTTP {r.status}")
-except Exception as e:
-    print("stop request:", e)
-PY
-      fi
-      # Wait for kernel to reach terminal state
-      for _ in $(seq 1 30); do
-        state="$(kaggle kernels status "$KERNEL" 2>/dev/null | tail -1 || true)"
-        case "$state" in
-          *COMPLETE*|*ERROR*|*CANCEL*)
-            echo "Previous session stopped: $state"
-            rm -f "$ACCOUNT_STATE_URL" "$ACCOUNT_STATE_KERNEL" 2>/dev/null || true
-            return 0
-            ;;
-        esac
-        sleep 5
-      done
-      echo "Warning: previous session may still be stopping, proceeding anyway..." >&2
-      ;;
-  esac
-}
-
 # Regenerate + push + start, clearing the cached tunnel files.
 push_kernel() {
   local title
   python3 "$ROOT/lib/make_kernel.py" "$PROJECT"
   title="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["title"])' "$PROJECT/kernel-metadata.json" 2>/dev/null || basename "$PROJECT")"
   python3 "$ROOT/lib/account_pool.py" push "$PROJECT" "$title"
+  # account_pool rewrites the metadata id for the active account + title;
+  # refresh KERNEL so the URL polling below watches the kernel we just pushed.
+  KERNEL="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["id"])' "$PROJECT/kernel-metadata.json")"
   rm -f "$URL_FILE" "$STOP_URL_FILE"
 }
 
 case "$CMD" in
   push)
-    queue_guard push || { echo "nothing pushed. Add --force to replace the live session." >&2; exit 1; }
     push_kernel
     ;;
   up)
-    # Auto-stop any existing session before pushing new version
-    stop_existing_session
     push_kernel
     PUSHED=1
     URL=""
