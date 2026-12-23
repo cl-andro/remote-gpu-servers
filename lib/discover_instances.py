@@ -204,10 +204,21 @@ def main():
 
     for acc in range(1, 5):
         if acc in live_kernel:
-            # Confirm still running via Kaggle (lightweight, one status call)
+            # Confirm still running via Kaggle (lightweight, one status call).
+            # A manually-started interactive notebook may report CANCEL_ACKNOWLEDGED
+            # for an old batch version even while its tunnel is healthy, so trust a
+            # successful /health probe first.
             token = account_tokens.get(acc, "")
             confirmed = "confirmed"
-            if do_status and token and acc in live_kernel:
+            if live_url.get(acc):
+                try:
+                    import urllib.request
+                    with urllib.request.urlopen(live_url[acc].rstrip("/") + "/health", timeout=5) as _r:
+                        if _r.status == 200:
+                            confirmed = "RUNNING"
+                except Exception:
+                    pass
+            if confirmed != "RUNNING" and do_status and token and acc in live_kernel:
                 os.environ["KAGGLE_API_TOKEN"] = token
                 try:
                     r = subprocess.run(
