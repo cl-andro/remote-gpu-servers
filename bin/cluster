@@ -11,7 +11,7 @@
 #   ./bin/cluster <project> agent      launch opencode against the tunnel
 #   ./bin/cluster <project> agent1..agent4  launch opencode with specific account
 #   ./bin/cluster <project> chat "..." quick one-shot chat (no TUI)
-#   ./bin/cluster <project> status|logs|follow|stop|stop-url|test|url
+#   ./bin/cluster <project> status|logs|follow|stop|stop-url|test|url [URL]
 #   ./bin/cluster <project> stop1..stop4  stop specific account's kernel
 #   ./bin/cluster accounts             show multi-account pool status
 #   ./bin/cluster switch <1-4>         manually switch active Kaggle account

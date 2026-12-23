@@ -316,7 +316,7 @@ cd qwen3-coder-30b
 | --- | --- |
 | `push` | regenerate `notebook.ipynb` and push it, starting the run |
 | `up` | `push`, then wait until the chat tunnel URL appears |
-| `url` | fetch the tunnel URL from the live logs into `url.txt` |
+| `url` | fetch the tunnel URL from the live logs into `url.txt`; `url https://...` registers a URL copied from a manually-run interactive notebook without pushing |
 | `status` | kernel run status |
 | `logs` / `follow` | print recent logs / live-tail them |
 | `test` | health check + a sample chat through the tunnel |
@@ -358,6 +358,17 @@ from the Kaggle web UI (`Run All`), try another account (`up2`/`up3`/`up4`),
 or drive an interactive session through the Kaggle session API. Do not keep
 re-running `up`/`push`: each call cancels the queued version and restarts the
 wait.
+
+If you start the notebook **interactively** from the Kaggle web UI, do not run
+`up`/`push` for that same kernel slug while it is live — `push` creates a new
+version and cancels the active interactive session, which kills `cloudflared`
+and makes its `*.trycloudflare.com` hostname return "Server Not Found"
+(NXDOMAIN). Keep the keep-alive cell running, and register the URL printed in
+the cell output locally with:
+
+```bash
+./bin/cluster qwen4-35b-a3b-uncensored url https://<name>.trycloudflare.com
+```
 
 ## Performance on 2× T4 (why "32 GB of GPU" still feels slow)
 
