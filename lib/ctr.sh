@@ -265,9 +265,9 @@ EOF
     # Accept an explicit URL from a manually-started interactive notebook:
     #   ./bin/cluster <project> url https://<name>.trycloudflare.com
     # Registers it for the proxy/opencode without pushing a new kernel version.
-    if [[ -n "${1:-}" && "$1" == https://* ]]; then
-      publish_url "$1"
-      echo "registered tunnel URL: $1"
+    if [[ -n "${2:-}" && "$2" == https://* ]]; then
+      publish_url "$2"
+      echo "registered tunnel URL: $2"
       exit 0
     fi
     URL=""
