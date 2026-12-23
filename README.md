@@ -52,6 +52,7 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | Project | Model | Type | Size | Context | Best for |
 | --- | --- | --- | --- | --- | --- |
 | [`qwen3-coder-30b/`](qwen3-coder-30b/) | Qwen3-Coder-30B-A3B | MoE 30B / 3.3B active | 17.7 GB | 65k | 🏆 Flagship agentic coding — highest throughput |
+| [`flint-v1.1/`](flint-v1.1/) | Flint 1.1 (Recursive) | MoE 40B / 2.5B active, SWA+full (IQ4_XS) | 21.3 GB | 256k | 🏆 Coding agent: 91.5% SWE-bench Pro v2, 76.6% Verified, 64.5% Terminal-Bench 2.1 |
 | [`qwen2.5-coder-32b/`](qwen2.5-coder-32b/) | Qwen2.5-Coder-32B | Dense 32B (Q4_K_M) | 18.5 GB | 32k | 🧠 Heavyweight coding leader (beats GPT-4o on HumanEval) |
 | [`qwen2.5-coder-14b/`](qwen2.5-coder-14b/) | Qwen2.5-Coder-14B | Dense 14B (Q4_K_M) | 8.4 GB | 65k | 🚀 Fast refactoring, test gen & API development |
 | [`devstral-small-2/`](devstral-small-2/) | Devstral-Small-2-24B | Dense 24B (Q4_K_M) | 14.5 GB | 65k | Coding agent, straightforward dense runtime |
@@ -96,6 +97,7 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | [`gpt-oss-20b/`](gpt-oss-20b/) | gpt-oss-20b | MoE 21B / 3.6B active | 12.1 GB | 65k | Lightweight MoE agentic loop, low memory footprint |
 | [`nemotron-3.5-lightning-30b/`](nemotron-3.5-lightning-30b/) | Nemotron-3.5-Lightning-30B-A3B (NVIDIA) | Mamba-2 + MoE 30B / 3B active (Q4_0) | 18.9 GB | 32k (1M native) | ⚡ Fast hybrid MoE: reasoning, tool use & long context |
 | [`nemotron-labs-cascade-3-30b-a3b/`](nemotron-labs-cascade-3-30b-a3b/) | Nemotron-Labs-Cascade-3-30B-A3B (NVIDIA) | Mamba-2 + MoE 30B / 3B active (LayerFit-IQ4_NL) | 18.0 GB | 256k (1M native) | 🏆 Agentic coding & tool use: 79.2 SWE Pro V2-Hard, 85.3 Terminal Bench 2.1 |
+| [`minicpm5-15b-a2.5b/`](minicpm5-15b-a2.5b/) | MiniCPM5-15B-A2.5B (OpenBMB) | MoE 15B / 2.5B active, gated attention (Q8_0) | 16.0 GB | 256k (512k native) | 📱 On-device agent: IMO/CMO gold-level math, tool use, coding, long context |
 | [`mistral-nemo-12b/`](mistral-nemo-12b/) | Mistral-Nemo-Instruct | Dense 12.2B (Q4_K_M) | 7.0 GB | 65k | 128k long-doc synthesis & Tekken multilingual tokenizer |
 | [`diffusiongemma-26b-a4b/`](diffusiongemma-26b-a4b/) | DiffusionGemma-26B-A4B (Google) | Diffusion MoE 26B / 3.8B active (Q4_K_M) | 16.8 GB | 16k (256k native) | ⚡ Block diffusion: 256-token canvas denoised 48 steps (llama.cpp fork build), MoE efficiency |
 | [`qwen3.6-35b-a3b/`](qwen3.6-35b-a3b/) | Qwen3.6-35B-A3B (Alibaba) | MoE 35B / 3B active + vision (UD-Q3_K_M) | 17.5 GB | 131k (256k native) | 🏆 Newest Qwen MoE, vision, tool calling, agentic workflows |
