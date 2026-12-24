@@ -63,6 +63,7 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | --- | --- | --- | --- | --- | --- |
 | [`deepseek-r1-14b/`](deepseek-r1-14b/) | DeepSeek-R1-Distill-14B | Dense 14B (Q4_K_M) | 8.4 GB | 32k | Advanced math & algorithmic reasoning (`think` CoT) |
 | [`deepseek-r1-8b/`](deepseek-r1-8b/) | DeepSeek-R1-Distill-8B | Dense 8B (Q4_K_M) | 4.6 GB | 32k | Ultra-fast low-latency chain-of-thought logic |
+| [`dory-2.0-4b/`](dory-2.0-4b/) | NVIDIA Nemotron Labs Dory2.0-4B | Looped hybrid GDP+attention 4B (BF16 GGUF) | 8.2 GB | 256k | 🔁 Elastic latent recurrence (1–4 loops, default 2), 65.5% SWE-bench Verified at K=4, fewer reasoning tokens |
 | [`phi-4-14b/`](phi-4-14b/) | Phi-4 (Microsoft) | Dense 14B (Q4_K_M) | 8.3 GB | 16k | Academic STEM, physics, calculus & analytical Q&A |
 | [`saluki/`](saluki/) | Underdog-Saluki-27B-1.0 | Dense 27B (IQ2-mix) | 7.9 GB | 32k | Proven reasoning baseline with deep domain memory |
 

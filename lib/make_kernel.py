@@ -48,6 +48,7 @@ DEFAULTS_LLM = {
     "__SPLIT_MODE__": "layer", "__EXTRA_ARGS__": "",
     "__FLASH_ATTN__": "off",
     "__LLAMA_CPP_REPO__": "ggml-org/llama.cpp",
+    "__LLAMA_COMMIT__": "",
 }
 
 REQUIRED_FLUX = (

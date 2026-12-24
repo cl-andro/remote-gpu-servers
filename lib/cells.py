@@ -122,6 +122,7 @@ import os, subprocess, glob, time, sys
 
 LLAMA_BUILD = "__LLAMA_BUILD__"
 LLAMA_CPP_REPO = "__LLAMA_CPP_REPO__" or "ggml-org/llama.cpp"
+LLAMA_COMMIT = "__LLAMA_COMMIT__"
 LLAMA_DIR = "/kaggle/temp/llama"
 BASE = f"https://github.com/{LLAMA_CPP_REPO}/releases/download/{LLAMA_BUILD}"
 os.makedirs(LLAMA_DIR, exist_ok=True)
@@ -137,28 +138,44 @@ def llama_server_path():
 
 def build_llama_cpp_from_source():
     """Build llama.cpp from source as fallback (matches Modal deployment)."""
+    import shutil
     print(f"Building llama.cpp {LLAMA_BUILD} from source with CUDA support...", flush=True)
     # Install build dependencies
     subprocess.run(["apt-get", "update"], check=True, capture_output=True)
     subprocess.run(["apt-get", "install", "-y", "git", "cmake", "ninja-build", "build-essential",
                     "libcurl4-openssl-dev"], check=True, capture_output=True)
-    # Install CUDA 12.8 toolkit
-    subprocess.run([
-        "wget", "-q", "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb"
-    ], check=True)
-    subprocess.run(["dpkg", "-i", "cuda-keyring_1.1-1_all.deb"], check=True)
-    subprocess.run(["apt-get", "update"], check=True, capture_output=True)
-    subprocess.run(["apt-get", "install", "-y", "cuda-toolkit-12-8"], check=True, capture_output=True)
-    os.environ["PATH"] = "/usr/local/cuda-12.8/bin:" + os.environ.get("PATH", "")
-    os.environ["LD_LIBRARY_PATH"] = "/usr/local/cuda-12.8/lib64:" + os.environ.get("LD_LIBRARY_PATH", "")
-    # Clone and build
-    subprocess.run([
-        "git", "clone", "--depth", "1", "--branch", LLAMA_BUILD,
-        f"https://github.com/{LLAMA_CPP_REPO}.git", "/tmp/llama.cpp"
-    ], check=True)
+    # Use the notebook's CUDA toolkit when present; otherwise install CUDA 12.8.
+    nvcc = shutil.which("nvcc")
+    if nvcc:
+        cuda_home = os.path.dirname(os.path.dirname(nvcc))
+        print(f"Using existing CUDA toolkit: {cuda_home}", flush=True)
+    else:
+        cuda_home = "/usr/local/cuda-12.8"
+        subprocess.run([
+            "wget", "-q", "https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb"
+        ], check=True)
+        subprocess.run(["dpkg", "-i", "cuda-keyring_1.1-1_all.deb"], check=True)
+        subprocess.run(["apt-get", "update"], check=True, capture_output=True)
+        subprocess.run(["apt-get", "install", "-y", "cuda-toolkit-12-8"], check=True, capture_output=True)
+    os.environ["PATH"] = os.path.join(cuda_home, "bin") + ":" + os.environ.get("PATH", "")
+    os.environ["LD_LIBRARY_PATH"] = os.path.join(cuda_home, "lib64") + ":" + os.environ.get("LD_LIBRARY_PATH", "")
+    # Clone and build (optionally pinned to an exact commit)
+    shutil.rmtree("/tmp/llama.cpp", ignore_errors=True)
+    if LLAMA_COMMIT:
+        print(f"Fetching pinned commit {LLAMA_COMMIT} from {LLAMA_CPP_REPO}...", flush=True)
+        subprocess.run(["git", "init", "/tmp/llama.cpp"], check=True)
+        subprocess.run(["git", "-C", "/tmp/llama.cpp", "remote", "add", "origin",
+                        f"https://github.com/{LLAMA_CPP_REPO}.git"], check=True)
+        subprocess.run(["git", "-C", "/tmp/llama.cpp", "fetch", "--depth", "1", "origin", LLAMA_COMMIT], check=True)
+        subprocess.run(["git", "-C", "/tmp/llama.cpp", "checkout", "FETCH_HEAD"], check=True)
+    else:
+        subprocess.run([
+            "git", "clone", "--depth", "1", "--branch", LLAMA_BUILD,
+            f"https://github.com/{LLAMA_CPP_REPO}.git", "/tmp/llama.cpp"
+        ], check=True)
     subprocess.run([
         "cmake", "-B", "build", "-DGGML_CUDA=ON", "-DCMAKE_BUILD_TYPE=Release",
-        "-DLLAMA_CURL=ON", "-DGGML_CUDA_ARCH=75"  # T4 = sm_75
+        "-DLLAMA_CURL=ON", "-DCMAKE_CUDA_ARCHITECTURES=75", "-DGGML_CUDA_ARCH=75"  # T4 = sm_75
     ], cwd="/tmp/llama.cpp", check=True)
     subprocess.run([
         "cmake", "--build", "build", "--config", "Release", "-j$(nproc)", "--target", "llama-server"
@@ -194,7 +211,7 @@ else:
     ASSET_PAIRS = [(BASE, MAIN_ASSET), (BASE, CUDA_ASSET)]
 
 
-if not llama_server_path():
+if not llama_server_path() and not LLAMA_COMMIT:
     # 1. Check attached Kaggle datasets for prebuilt archives or binaries
     for _, asset in ASSET_PAIRS:
         if not asset:
@@ -243,14 +260,14 @@ if not llama_server_path():
             if not extracted:
                 print(f"Failed to download {asset} from all URLs, will try next asset...", flush=True)
 
+if not llama_server_path():
     # 3. Fallback: build from source (matches Modal deployment)
-    if not llama_server_path():
-        print("Prebuilt binaries unavailable - building llama.cpp from source...", flush=True)
-        try:
-            build_llama_cpp_from_source()
-        except Exception as e:
-            print(f"Build from source failed: {e}", flush=True)
-            raise RuntimeError("Failed to obtain llama-server: prebuilt download failed and build from source failed")
+    print("Prebuilt binaries unavailable - building llama.cpp from source...", flush=True)
+    try:
+        build_llama_cpp_from_source()
+    except Exception as e:
+        print(f"Build from source failed: {e}", flush=True)
+        raise RuntimeError("Failed to obtain llama-server: prebuilt download failed and build from source failed")
 
 LLAMA_SERVER = llama_server_path()
 if not LLAMA_SERVER:
