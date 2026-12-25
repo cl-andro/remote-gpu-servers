@@ -14,7 +14,7 @@
 #   stop      ask the kernel to exit, then wait for COMPLETE
 #   stop-url  print/cache the stop URL for the current run
 #   output    download the run's output files
-#   test      health check + a sample chat through the tunnel
+#   test      health check + a sample chat/request through the tunnel
 #   bench     measure prefill/decode tok/s (server timings + log checks)
 #
 # push/up never block on or stop an existing session. To run the same model
@@ -378,6 +378,11 @@ PY
       echo "== test docling server (health + models) =="
       python3 "$CLIENT" --url "$URL" --model "$MODEL_ALIAS" health
       python3 "$CLIENT" --url "$URL" --model "$MODEL_ALIAS" models
+    elif [[ "$MODEL_TYPE" == "decision" || "$MODEL_TYPE" == "sensenova-decision" ]]; then
+      echo "== test decision server (health + models + routing example) =="
+      python3 "$CLIENT" --url "$URL" --model "$MODEL_ALIAS" health
+      python3 "$CLIENT" --url "$URL" --model "$MODEL_ALIAS" models
+      python3 "$CLIENT" --url "$URL" --model "$MODEL_ALIAS" decision
     elif [[ "$MODEL_TYPE" == "parse" || "$MODEL_TYPE" == "nemotron-parse" ]]; then
       echo "== test parse server =="
       python3 "$CLIENT" --url "$URL" --model "$MODEL_ALIAS" chat --no-think --max-tokens 128 \
@@ -399,7 +404,7 @@ PY
     shift
     exec python3 "$ROOT/lib/bench.py" --url "$URL" "$@"
     ;;
-  chat|stream|repl|tools|health|props|models|slots|reset|tokenize|raw|gen|parse|docling|tts|video)
+  chat|stream|repl|tools|health|props|models|slots|reset|tokenize|raw|gen|parse|docling|tts|video|decision)
     # Direct passthrough to the stdlib client (one-shot chat, REPL, image gen, etc.).
     # `$@` already begins with the command name.
     URL="$(cat "$URL_FILE" 2>/dev/null || extract_url "$KERNEL" || true)"

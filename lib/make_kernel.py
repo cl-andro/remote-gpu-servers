@@ -30,6 +30,7 @@ from ink2_cells import CELL_INK2_SETUP, CELL_INK2_SERVE, CELL_INK2_KEEPALIVE  # 
 from vllm_cells import CELL_VLLM_SETUP, CELL_VLLM_SERVE, CELL_VLLM_KEEPALIVE  # noqa: E402
 from sana_wm_cells import CELL_SANA_SETUP, CELL_SANA_SERVE, CELL_SANA_KEEPALIVE  # noqa: E402
 from docling_cells import CELL_DOCLING_SETUP, CELL_DOCLING_SERVE, CELL_DOCLING_KEEPALIVE  # noqa: E402
+from decision_cells import CELL_DECISION_SETUP, CELL_DECISION_SERVE, CELL_DECISION_KEEPALIVE  # noqa: E402
 
 # Placeholders whose value is not allowed to be empty.
 REQUIRED_LLM = (
@@ -302,6 +303,25 @@ DEFAULTS_DOCLING = {
     "__PLE_REPO__": "", "__PLE_FILE__": "", "__PLE_SIZE_GB__": "",
 }
 
+# SenseNova-Decision-4B: a 4B multimodal *decision* model (structured JSON,
+# NOT chat). Built from OpenSenseNova/SenseNova-Decision at a pinned commit and
+# served by its own HTTP server + auth/stop proxy cells.
+REQUIRED_DECISION = (
+    "__PROJECT_NAME__", "__MODEL_REPO__", "__MODEL_FILE__", "__MODEL_SIZE_GB__",
+    "__MODEL_ALIAS__", "__PORT__", "__CTL_PORT__", "__SERVE_MINUTES__",
+)
+
+DEFAULTS_DECISION = {
+    "__DECISION_REPO__": "OpenSenseNova/SenseNova-Decision",
+    "__DECISION_COMMIT__": "6320962c3725325120cf174a84d2b77f2eb7ddbe",
+    "__CTX__": "262144",
+    "__EXTRA_ARGS__": "",
+    "__MMPROJ_FILE__": "", "__MMPROJ_SIZE_GB__": "",
+    "__DRAFT_FILE__": "", "__DRAFT_SIZE_GB__": "",
+    "__PLE_REPO__": "", "__PLE_FILE__": "", "__PLE_SIZE_GB__": "",
+    "__ADAPTER_REPO__": "", "__ADAPTER_FILE__": "", "__ADAPTER_SIZE_GB__": "",
+}
+
 # SANA-WM: an image-to-video world model served from the NVlabs/Sana repo
 # (pinned to the SANA-WM initial-release commit), NOT a llama.cpp GGUF model.
 # Stage-1 is what fits on 2 x T4; the refiner/ (84 GB) is explicitly skipped.
@@ -431,6 +451,9 @@ def load_cfg(project_dir: str) -> dict:
     elif model_type in ("docling", "granite-docling"):
         defaults = dict(DEFAULTS_DOCLING)
         required = REQUIRED_DOCLING
+    elif model_type in ("decision", "sensenova-decision"):
+        defaults = dict(DEFAULTS_DECISION)
+        required = REQUIRED_DECISION
     else:
         defaults = dict(DEFAULTS_LLM)
         required = REQUIRED_LLM
@@ -518,6 +541,9 @@ def main() -> None:
     elif model_type in ("docling", "granite-docling"):
         template_cells = [CELL_1_ENV, CELL_DOCLING_SETUP, CELL_DOCLING_SERVE,
                           CELL_DOCLING_KEEPALIVE]
+    elif model_type in ("decision", "sensenova-decision"):
+        template_cells = [CELL_1_ENV, CELL_DECISION_SETUP, CELL_DECISION_SERVE,
+                          CELL_DECISION_KEEPALIVE]
     else:
         template_cells = CELLS
     cells = [render(c, cfg) for c in template_cells]

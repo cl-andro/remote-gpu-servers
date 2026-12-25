@@ -664,6 +664,83 @@ def cmd_video(a) -> None:
     sys.exit(f"timed out after {timeout_s}s waiting for job {job_id}")
 
 
+def cmd_decision(a) -> None:
+    """Structured decision via SenseNova-Decision-4B (/v1/decisions)."""
+    url = resolve_url(a.url)
+    # English routing example from the upstream repo (examples/en/request.json).
+    default_request = {
+        "state": (
+            "The parcel is intact and the barcode is readable. The destination on "
+            "the order is Hangzhou. The shipping label says Suzhou."
+        ),
+        "questions": {
+            "route": {
+                "type": "choice",
+                "instructions": (
+                    "Repack a damaged parcel. For an intact parcel, send it for "
+                    "manual review if the cities on the label and order differ. "
+                    "Otherwise, sort it as usual. What should happen to this parcel?"
+                ),
+                "criteria": {
+                    "sort": "Sort as usual",
+                    "review": "Send for manual review",
+                    "repack": "Repack the parcel",
+                },
+            }
+        },
+    }
+    using_default = a.request is None
+    if using_default:
+        payload = default_request
+    else:
+        if a.request == "-":
+            raw = sys.stdin.read()
+        else:
+            if not os.path.exists(a.request):
+                sys.exit(f"request file not found: {a.request}")
+            with open(a.request, encoding="utf-8") as f:
+                raw = f.read()
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError as e:
+            sys.exit(f"invalid JSON request: {e}")
+        if not isinstance(payload, dict):
+            sys.exit("decision request must be a JSON object")
+
+    headers = {"Content-Type": "application/json"}
+    needs_image_header = "assets" in payload or any(
+        isinstance(q, dict) and q.get("type") in ("box", "bbox")
+        for q in (payload.get("questions") or {}).values()
+    )
+    if needs_image_header:
+        headers["SenseNova-Danger-Zone-Images"] = "true"
+
+    req = authed_request(
+        f"{url}/v1/decisions",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        res = json.loads(r.read().decode("utf-8"))
+
+    if a.out:
+        with open(a.out, "w", encoding="utf-8") as f:
+            json.dump(res, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        print(f"{GREEN}saved response{RESET} to {a.out}", file=sys.stderr)
+
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+
+    if using_default and not getattr(a, "no_check", False):
+        choice = (((res.get("answers") or {}).get("route") or {}).get("choice"))
+        if choice != "review":
+            print(f"{RED}unexpected answer{RESET}: expected route.choice == 'review', "
+                  f"got {choice!r}", file=sys.stderr)
+            sys.exit(1)
+        print(f"{GREEN}check ok{RESET}: route.choice == 'review'", file=sys.stderr)
+
+
 def cmd_raw(a) -> None:
     """POST arbitrary JSON to an arbitrary path:  cluster.py raw /props '{}'"""
     url = resolve_url(a.url)
@@ -770,6 +847,14 @@ def main() -> None:
     sp = sub.add_parser("tokenize", help="count tokens for a string")
     sp.add_argument("text")
     sp.set_defaults(func=cmd_tokenize)
+
+    sp = sub.add_parser("decision", help="structured decision via SenseNova-Decision-4B (/v1/decisions)")
+    sp.add_argument("request", nargs="?", default=None,
+                    help="JSON request file, or '-' for stdin (default: built-in routing example)")
+    sp.add_argument("--out", "-o", default=None, help="save response JSON to file")
+    sp.add_argument("--no-check", action="store_true",
+                    help="do not verify the built-in routing example answer")
+    sp.set_defaults(func=cmd_decision)
 
     sp = sub.add_parser("raw", help="raw POST to a path")
     sp.add_argument("path")

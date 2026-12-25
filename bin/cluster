@@ -166,6 +166,12 @@ elif [[ "$MODEL_TYPE" == "docling" || "$MODEL_TYPE" == "granite-docling" ]]; the
   - Convert a page: ./bin/cluster $PROJECT_NAME docling page.png -o page.md
   - Raw DocLang:    ./bin/cluster $PROJECT_NAME docling page.png --raw
   - API endpoint:   ./bin/cluster $PROJECT_NAME url"
+elif [[ "$MODEL_TYPE" == "decision" || "$MODEL_TYPE" == "sensenova-decision" ]]; then
+  die "'$PROJECT_NAME' is a structured decision model (one pass -> JSON answers), not a chat LLM.
+  - Built-in example: ./bin/cluster $PROJECT_NAME decision
+  - Custom JSON:      ./bin/cluster $PROJECT_NAME decision request.json
+  - Stdin JSON:       cat request.json | ./bin/cluster $PROJECT_NAME decision -
+  - API endpoint:     ./bin/cluster $PROJECT_NAME url"
 elif [[ "$MODEL_TYPE" == "parse" || "$MODEL_TYPE" == "nemotron-parse" ]]; then
   die "'$PROJECT_NAME' is a document OCR & layout parsing model.
   - Interactive Web UI: ./bin/cluster $PROJECT_NAME url

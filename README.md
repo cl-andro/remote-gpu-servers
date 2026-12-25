@@ -64,6 +64,7 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | [`deepseek-r1-14b/`](deepseek-r1-14b/) | DeepSeek-R1-Distill-14B | Dense 14B (Q4_K_M) | 8.4 GB | 32k | Advanced math & algorithmic reasoning (`think` CoT) |
 | [`deepseek-r1-8b/`](deepseek-r1-8b/) | DeepSeek-R1-Distill-8B | Dense 8B (Q4_K_M) | 4.6 GB | 32k | Ultra-fast low-latency chain-of-thought logic |
 | [`dory-2.0-4b/`](dory-2.0-4b/) | NVIDIA Nemotron Labs Dory2.0-4B | Looped hybrid GDP+attention 4B (BF16 GGUF) | 8.2 GB | 256k | 🔁 Elastic latent recurrence (1–4 loops, default 2), 65.5% SWE-bench Verified at K=4, fewer reasoning tokens |
+| [`puli-1.5-30b/`](puli-1.5-30b/) | Loyal Puli 1.5 30B (Loyal AI) | Ternary Muse Glimmer 1.5 30B, text-only (Q4_K_M) | 16.9 GB | 131k | 🔁 Loyal's ternary build of Muse Glimmer 1.5; thinking + tool calls, temp 1.0/top-p 0.95/top-k 64 (NAL license) |
 | [`phi-4-14b/`](phi-4-14b/) | Phi-4 (Microsoft) | Dense 14B (Q4_K_M) | 8.3 GB | 16k | Academic STEM, physics, calculus & analytical Q&A |
 | [`saluki/`](saluki/) | Underdog-Saluki-27B-1.0 | Dense 27B (IQ2-mix) | 7.9 GB | 32k | Proven reasoning baseline with deep domain memory |
 
@@ -79,6 +80,7 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | [`inkling-2-mini-3d-coder/`](inkling-2-mini-3d-coder/) | Inkling-2-Mini-3D-Coder (ccore) | Looped MoE 26B via Scream-P100 `ink2` engine (NVFP4+Q8_0) | 17.6 GB | 256k | 🧊 Three.js scene generation, ~35% fewer output tokens |
 | [`inkling-2-mini-caveling/`](inkling-2-mini-caveling/) | Inkling-2-Mini-Caveling GSQ/RCO (jimbothigpen, base `caveman-so/caveling-2-mini`) | Looped MoE 26B + vision + DSpark (IQ3_XXS, llama.cpp) | 10.9 GB | 32k | 🔁 GSQ+RCO requant of Inkling 2 Mini; NVFP4 original needs Blackwell |
 | [`granite-docling-v2/`](granite-docling-v2/) | Granite-Docling-V2 (IBM) | 2.68B VLM → DocLang (vLLM nightly) | 5.4 GB | 32k | 📄 Page image/PDF → DocLang XML → Markdown, tables, formulas |
+| [`sensenova-decision-4b/`](sensenova-decision-4b/) | SenseNova-Decision-4B (SenseNova) | 4B multimodal structured decision model (single-file GGUF) | 9.1 GB | 262k | 🎯 One-pass JSON decisions: choice / score / yes-no / bbox / temporal grounding over text, images, video (not chat) |
 | [`sensenova-loop-9b/`](sensenova-loop-9b/) | SenseNova-Loop-9B (SenseNova) | Looped 9B + vision (Q4_K_M) | 5.5 GB | 512k | 🔄 Looped architecture, 56 layer executions, 3D/SVG/web gen |
 | [`qwen2.5-vl-7b/`](qwen2.5-vl-7b/) | Qwen2.5-VL-7B-Instruct | 7B + mmproj F16 | 5.6 GB | 32k | Scanned documents, OCR, charts & screen grounding |
 | [`minicpm-v-2_6/`](minicpm-v-2_6/) | MiniCPM-V-2.6 | 8B + mmproj F16 | 5.3 GB | 32k | High-res table extraction & multi-image comparison |
@@ -273,6 +275,51 @@ converts the DocLang to Markdown via `docling-core`:
 ../bin/cluster granite-docling-v2 docling page.png --raw
 ```
 
+### SenseNova-Decision-4B runtime (structured decisions, not chat)
+
+`sensenova-decision-4b/` is a **4B multimodal decision model**
+(`lib/decision_cells.py`, model type `decision`), not an autoregressive chat
+model. The serve cell builds `sensenova-decision-infer` from
+`OpenSenseNova/SenseNova-Decision` at pinned commit
+`6320962c3725325120cf174a84d2b77f2eb7ddbe` for sm_75 (CMake + Ninja, CUDA
+12.8), downloads the official single-file `model.gguf` (9.11 GB: BF16 language
+backbone + FP16 vision encoder + decision heads), and runs the upstream Python
+HTTP server behind the same auth/stop proxy + tunnels. The split Q8/Q4 GGUFs
+need the two-file CLI form and are not supported by the HTTP launcher at that
+commit, so the single-file release is the default.
+
+The API exposes `GET /health`, `GET /v1/models`, `GET /docs` and
+`POST /v1/decisions` (aliases `/v1/systemone`, `/v1/decide`). A request is
+`{"state": ..., "questions": {...}}` where each question is `choice`, `noul`
+(yes/no), `score`, `bbox` or `temporal_grounding`; `state` can include images
+or video as data URLs. The reply returns `answers` keyed by question ID, e.g.
+`answers.route.choice == "review"` for the built-in routing example. Context is
+capped at 262,144 tokens via `SENSENOVA_DECISION_MAX_CTX`, and `ffmpeg` is
+installed for video inputs.
+
+```bash
+../bin/cluster sensenova-decision-4b decision                  # built-in example (checks route = review)
+../bin/cluster sensenova-decision-4b decision my_request.json  # custom JSON file
+cat my_request.json | ../bin/cluster sensenova-decision-4b decision -   # JSON from stdin
+```
+
+`agent` mode is intentionally refused for this project; point your own client
+at `$URL/v1/decisions` instead.
+
+### Loyal Puli 1.5 30B runtime (ternary Muse Glimmer 1.5, llama.cpp `b13468`)
+
+`puli-1.5-30b/` serves `LoyalAI/Loyal-Puli-1.5-30B` — Loyal AI's ternary
+build of Muse Glimmer 1.5 30B (27.85B params, 131K context, thinking + tool
+calls, text only) — from `LoyalAI/Loyal-Puli-1.5-30B-GGUF`. The packed
+`TQ1_G` (7.6 GB) needs a patched llama.cpp with CPU/Metal kernels only (no
+CUDA), so Kaggle T4 uses the standard `Q4_K_M` GGUF (16.94 GB) on stock
+llama.cpp `b13468` (prebuilt, `muse-glimmer` support; the model card tested
+`b13449`, which has no published release assets). Runtime: 131,072-token
+context, `q8_0` K/V KV cache with `-fa on`, layer split across both T4s
+(`-ts 1,1`), batch/ubatch 512, and Puli's sampling defaults (`--temp 1.0
+--top-p 0.95 --top-k 64`). Reasoning effort is controlled per request with
+`chat_template_kwargs.reasoning_effort` (`low`/`medium`/`high`/`xhigh`).
+
 ### Scream-P100 engines (bundled clone, not used by any notebook)
 
 [`Scream-P100/`](https://github.com/Megla123/Scream-P100) is the upstream
@@ -320,10 +367,10 @@ cd qwen3-coder-30b
 | `url` | fetch the tunnel URL from the live logs into `url.txt`; `url https://...` registers a URL copied from a manually-run interactive notebook without pushing |
 | `status` | kernel run status |
 | `logs` / `follow` | print recent logs / live-tail them |
-| `test` | health check + a sample chat through the tunnel |
+| `test` | health check + a sample chat/request through the tunnel |
 | `bench` | measure prefill/decode tok/s, prefix-cache and GPU offload from the server log |
 | `chat` `stream` `repl` `tools` `props` `models` `slots` `tokenize` `raw` | passthrough to the stdlib client |
-| `gen` • `parse` • `docling` • `tts` • `video` | image generation / OCR / DocLang conversion / TTS / image-to-video passthroughs (`video` needs SANA-WM, `docling` needs Granite-Docling-V2) |
+| `gen` • `parse` • `docling` • `tts` • `video` • `decision` | image generation / OCR / DocLang conversion / TTS / image-to-video / structured decision passthroughs (`video` needs SANA-WM, `docling` needs Granite-Docling-V2, `decision` needs SenseNova-Decision-4B) |
 | `stop` | ask the kernel to exit, then wait for `COMPLETE` |
 | `stop-url` | print/cache the current stop URL |
 | `output` | download the run's output files |
