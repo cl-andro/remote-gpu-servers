@@ -107,6 +107,8 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | [`qwen3.6-35b-a3b/`](qwen3.6-35b-a3b/) | Qwen3.6-35B-A3B (Alibaba) | MoE 35B / 3B active + vision (UD-Q3_K_M) | 17.5 GB | 131k (256k native) | 🏆 Newest Qwen MoE, vision, tool calling, agentic workflows |
 | [`qwen4-35b-a3b/`](qwen4-35b-a3b/) | Qwen4-35B-A3B (Alibaba) | MoE 35B / 3B active + vision (UD-IQ2_XXS, 2 shards) | 23.4 GB | 32k | 🆕 Qwen4 MoE on llama.cpp `b13045` (`qwen4exp`); 2-shard download |
 | [`qwen4-35b-a3b-uncensored/`](qwen4-35b-a3b-uncensored/) | Qwen4-35B-A3B Uncensored (AtomicChat) | MoE 35B / 3B active + vision (AD-IQ2_XXS, abliterated) | 23.1 GB | 256k | 🆕 Refusal-ablated (0/20 EN, 0/20 XSTest), single-file GGUF |
+| [`qwen4-35b-a3b-ud-q2-k-xl/`](qwen4-35b-a3b-ud-q2-k-xl/) | Qwen4-35B-A3B UD-Q2_K_XL (Unsloth Dynamic v3.5) | MoE 35B / 3B active + vision (2 shards) | 16.2 GB GPU + 11.5 GB host PLE | 256k | 🆕 Higher-fidelity Dynamic v3.5 quant of Qwen4; tighter VRAM than `UD-IQ2_XXS` |
+| [`agent-venus-35b-a3b/`](agent-venus-35b-a3b/) | Agent-Venus-35BA3B (inclusionAI) | MoE 35B / 3B active + vision (Xylolabs IQ4_XS) | 18.9 GB GPU + 11.5 GB host PLE | 128k | 🏆 Agentic Qwen4 fine-tune: MCP-Atlas 85.7, OSWorld-Verified 83.1, tools + vision + CUA |
 | [`looped-qwen3.8-27b/`](looped-qwen3.8-27b/) | Looped-Qwen3.8-27B (sliderforthewin) | Frozen 27B + looped gated-workspace adapter, **vLLM plugin** | 48 GB+ VRAM | 80k | 🔁 Inkling-style looping on Qwen (⚠️ needs 48 GB+ VRAM; not runnable on T4) |
 
 > Adding another model is a folder with a `kernel_config.py`, a
@@ -242,17 +244,21 @@ Drive it from your PC with the new `video` subcommand:
 
 `qwen4-35b-a3b/` and `inkling-2-mini-caveling/` use the standard llama.cpp
 cells with `__LLAMA_BUILD__=b13045`, the first build carrying the
-`qwen4exp` and `inkling2_loop` architectures. Qwen4's default
-`UD-IQ2_XXS` is a **two-shard** GGUF (23.40 GB total): `__MODEL_FILE__` names
-shard 1 and the new `__EXTRA_MODEL_FILES__` list tells the download cell to
-fetch shard 2, while llama-server is pointed at shard 1 only and loads the
-sibling by itself. Every other project leaves `__EXTRA_MODEL_FILES__` empty,
-so nothing changes for them.
+`qwen4exp` and `inkling2_loop` architectures. The newer
+`qwen4-35b-a3b-ud-q2-k-xl/` and `agent-venus-35b-a3b/` use `b13879` (also
+carries `qwen4exp`/PLE fixes with prebuilt CUDA 12.8 assets). Qwen4's
+two-shard GGUFs name shard 1 in `__MODEL_FILE__` and shard 2 in
+`__EXTRA_MODEL_FILES__`; the download cell fetches both, while llama-server is
+pointed at shard 1 only and loads the sibling by itself. `agent-venus-35b-a3b`
+uses a single-file GGUF with the PLE table inside (kept in host RAM
+automatically for `qwen4exp`).
 
 | Project | File | Why this quant |
 | --- | --- | --- |
 | `qwen4-35b-a3b` | `UD-IQ2_XXS` 11.88 + 11.52 GB | `IQ3_S` (29.8 GB) leaves no room for a 32k KV cache on 32 GB |
 | `qwen4-35b-a3b-uncensored` | `AD-IQ2_XXS` 23.14 GB (single) | Abliterated, 0/20 refusals, single-file (no multi-shard needed) |
+| `qwen4-35b-a3b-ud-q2-k-xl` | `UD-Q2_K_XL` 16.16 + 11.52 GB | Dynamic v3.5; ~4 GB more GPU trunk than `UD-IQ2_XXS`, still fits 256k with `q8_0` KV |
+| `agent-venus-35b-a3b` | `IQ4_XS` 31.58 GB (single; 18.92 GB on-card) | Agentic Qwen4 fine-tune; best quality/headroom trade-off on 2×T4 (89.56% top-1) |
 | `inkling-2-mini-caveling` | `IQ3_XXS-attnQ8_0` 10.87 GB | `ink2` rejects the file's Q5_K/IQ1_S/IQ2/IQ3_S/type42 tensors |
 
 The Caveling base model `caveman-so/caveling-2-mini` is NVIDIA modelopt
@@ -339,6 +345,39 @@ the n-gram table) cannot run on Kaggle 2×T4. Other qmint tiers can be swapped
 via env overrides — `QM-IQ3_S-1bitPLE` (18.64 + 2.88 GB) for more VRAM
 headroom/longer context, `QM-IQ4_XS-4bitPLE` (23.69 + 11.52 GB) for best
 fidelity at tighter host-RAM cost.
+
+### Qwen4-35B-A3B UD-Q2_K_XL runtime (Unsloth Dynamic v3.5, llama.cpp `b13879`)
+
+`qwen4-35b-a3b-ud-q2-k-xl/` serves the Unsloth Dynamic v3.5 `UD-Q2_K_XL`
+quant of `Qwen/Qwen4-35B-A3B` from `unsloth/Qwen4-35B-A3B-GGUF` on llama.cpp
+`b13879` (prebuilt CUDA 12.8; source-build fallback). The two shards total
+27.68 GB: shard 1 (16.16 GB) holds the ~14.90 GB trunk + ~0.11 GB output head
+plus a ~0.29 GB `token_embd`, while shard 2 is the 11.52 GB per-layer n-gram
+table (PLE). For `qwen4exp`, `token_embd` and `per_layer_token_embd` stay in
+host RAM automatically. Runtime defaults: 262,144-token context, `q8_0` K/V KV
+cache with `-fa on`, layer split across both T4s (`-ts 1.05,1.0`), batch/ubatch
+512, and the `mmproj-F16.gguf` (0.90 GB) vision projector. This adds ~4 GB of
+on-card trunk over the existing `qwen4-35b-a3b/` project (which keeps its
+`UD-IQ2_XXS` default), so 256k is the safe window; drop to 131k or use `q4_0`
+KV if it is tight.
+
+### Agent-Venus-35BA3B runtime (agentic Qwen4 + vision, llama.cpp `b13879`)
+
+`agent-venus-35b-a3b/` serves `inclusionAI/Agent-Venus-35BA3B` (Venus Team,
+Ant Group; Apache 2.0), an agentic multimodal fine-tune of Qwen4-35B-A3B for
+tools, files, browsers, desktop apps and images. The upstream BF16 checkpoint
+is ~112.8 GB, so this project uses Xylolabs' single-file
+`Xylolabs/Agent-Venus-35BA3B-GGUF` `IQ4_XS` quant (31.58 GB total: ~18.92 GB
+on-card GPU weights + ~11.52 GB host PLE table + ~0.54 GB token embedding +
+~0.52 GB MTP block) on llama.cpp `b13879` (model card requires `b13681+`).
+Runtime defaults: 131,072-token context, `q8_0` K/V KV cache + `-fa on`, layer
+split (`-ts 0.95,1.05`, GPU0 also hosts the 0.61 GB Q8_0 mmproj), batch/ubatch
+512, sampler `temp 1.0 / top_p 0.95 / top_k 20 / min_p 0`. Thinking is on by
+default (`reasoning_effort=xhigh`); native tool calls work through `--jinja`.
+The quant ladder also has `Q2_K_XL` (26.21 GB / 13.55 GB on-card) for longer
+context and `IQ3_M`/`IQ3_S`/`IQ3_XXS` for more VRAM headroom, swappable via
+`__MODEL_FILE__` + `__MODEL_SIZE_GB__` env overrides. Upstream vendor-run
+capability mean 64.3 vs 57.3 for stock Qwen4-35B-A3B.
 
 ### Scream-P100 engines (bundled clone, not used by any notebook)
 
