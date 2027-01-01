@@ -73,6 +73,7 @@ sessions, ~30 GPU-h/week). Sizes are the quantized GGUF weights.
 | --- | --- | --- | --- | --- | --- |
 | [`nemotron-3.5-bolt-74b/`](nemotron-3.5-bolt-74b/) | Nemotron-3.5-Bolt-74B-A9B (NVIDIA) | Mamba2-Transformer MoE 74B / 9B active + vision | 22.1 GB | 32k | ⚡ Hybrid MoE flagship: agentic tool use, vision, terminal & coding |
 | [`qwen3.8-flash-next/`](qwen3.8-flash-next/) | Qwen3.8-Flash-Next (Alibaba) | MoE 125B / 6B active + vision (REAP25 UD-IQ4_XS) | 18.9 GB | 32k (256k native) | 🚀 Qwen4 preview: hybrid QSA + GDN linear attention, deep reasoning & vision |
+| [`agnes-3.1-flash/`](agnes-3.1-flash/) | Agnes 3.1 Flash (Agnes AI) | Sparse MoE 42B / 4.4B active + vision + 20B PLE on host (QM-IQ4_XS-2bitPLE) | 23.7 GB + 5.8 GB host | 32k (1M native) | 🧠 Agentic coding + reasoning + vision: DeepSWE 1.1 73.5, GPQA-D 85.9, HLE-D 23.8 |
 | [`qwen3.8-27b/`](qwen3.8-27b/) | Qwen3.8-27B (Alibaba) | Dense 27B + vision (UD-Q4_K_XL) | 18.5 GB | 32k | 👁️ Hybrid linear-attention dense vision-language & reasoning |
 | [`daisyrose-27b/`](daisyrose-27b/) | DaisyRose-27B (RadixArk) | Dense 27B + vision (Q4_K_XL) | 18.6 GB | 64k | 🏆 RL-trained reasoning, coding, agent tasks, vision |
 | [`inkling-2-mini/`](inkling-2-mini/) | Inkling-2-Mini (Thinking Machines) | Looped MoE 26B / 3.4B active + vision (UD-Q4_K_XL) | 17.6 GB | 1M | 🧠 Looped MoE, 48 layer applications, SOTA coding/agent |
@@ -319,6 +320,25 @@ context, `q8_0` K/V KV cache with `-fa on`, layer split across both T4s
 (`-ts 1,1`), batch/ubatch 512, and Puli's sampling defaults (`--temp 1.0
 --top-p 0.95 --top-k 64`). Reasoning effort is controlled per request with
 `chat_template_kwargs.reasoning_effort` (`low`/`medium`/`high`/`xhigh`).
+
+### Agnes 3.1 Flash runtime (PLE host offload, llama.cpp `b13879`)
+
+`agnes-3.1-flash/` serves `Agnes-AI/Agnes-3.1-Flash` (42B total / 4.4B active
+MoE + 20B per-layer n-gram embedding table + vision + 1M native context) from
+`qmint-ai/Agnes-3.1-Flash-GGUF` with llama.cpp `b13879` (prebuilt CUDA 12.8
+asset; includes PR #34916 PLE fixes, qmint-verified at `1d113fe`). The default
+`QM-IQ4_XS-2bitPLE` splits into a 23.69 GB trunk shard (GPU VRAM) and a
+5.76 GB PLE shard pinned to host RAM with `-ot per_layer_token_embd=CPU`, plus
+a 0.90 GB F16 mmproj from `Preyazz/Agnes-3.1-Flash-GGUF` (T4 has no native
+BF16). Runtime defaults: 32,768-token context, `q8_0` KV + `-fa on`, layer
+split across both T4s (`-ts 0.95,1.05`, GPU0 also hosts mmproj), batch/ubatch
+512, sampler `temp 1.0 / top_p 0.95 / top_k 20 / min_p 0`. Thinking is on by
+default (`reasoning_effort=xhigh`); native tool calls work through `--jinja`.
+The original BF16 checkpoint (127.2 GB, ~84 GB GPU memory, ~41 GB host RAM for
+the n-gram table) cannot run on Kaggle 2×T4. Other qmint tiers can be swapped
+via env overrides — `QM-IQ3_S-1bitPLE` (18.64 + 2.88 GB) for more VRAM
+headroom/longer context, `QM-IQ4_XS-4bitPLE` (23.69 + 11.52 GB) for best
+fidelity at tighter host-RAM cost.
 
 ### Scream-P100 engines (bundled clone, not used by any notebook)
 
